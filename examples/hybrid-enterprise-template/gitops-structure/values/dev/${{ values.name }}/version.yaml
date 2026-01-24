@@ -1,0 +1,14 @@
+# Image version configuration
+# This file is updated automatically by CI/CD pipeline
+
+image:
+  repository: "${{ values.image if values.isPrebuiltImage else 'PLACEHOLDER_ECR_REGISTRY/' + values.name }}"
+  tag: "${{ values.imageTag }}"
+  pullPolicy: IfNotPresent
+
+# Build metadata (populated by CI/CD)
+metadata:
+  buildNumber: 0
+  commitSha: "initial"
+  branch: "main"
+  buildDate: "{% raw %}{{ now | date('YYYY-MM-DD') }}{% endraw %}"

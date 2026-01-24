@@ -1,0 +1,93 @@
+# environments/dev/version.yaml
+# Configuración de versión de imagen para DEV
+# Este archivo es actualizado automáticamente por CI/CD
+
+image:
+  # ECR repository
+  repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/payment-service
+  
+  # Image tag (updated by CI)
+  tag: "v1.2.3-abc123"
+  
+  # Pull policy
+  pullPolicy: Always
+  
+  # Pull secrets (if needed)
+  pullSecrets: []
+
+# Deployment configuration
+deployment:
+  # Number of replicas
+  replicas: 1
+  
+  # Update strategy
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  
+  # Resource limits
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  
+  # Node affinity (optional)
+  nodeSelector: {}
+  
+  # Tolerations (optional)
+  tolerations: []
+  
+  # Pod annotations
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+    prometheus.io/path: "/metrics"
+
+# Autoscaling (HPA)
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# Health checks
+probes:
+  liveness:
+    httpGet:
+      path: /health
+      port: 8080
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  
+  readiness:
+    httpGet:
+      path: /ready
+      port: 8080
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  
+  startup:
+    httpGet:
+      path: /health
+      port: 8080
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+
+# Metadata
+metadata:
+  updated_at: "2026-01-20T10:30:00Z"
+  updated_by: "github-actions"
+  commit_sha: "abc123def456"
+  build_number: "1234"

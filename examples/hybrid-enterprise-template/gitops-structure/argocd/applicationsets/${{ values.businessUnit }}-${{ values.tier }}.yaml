@@ -1,0 +1,177 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: ${{ values.businessUnit }}-${{ values.tier }}-applications
+  namespace: argocd-${{ values.businessUnit }}
+  labels:
+    bu: ${{ values.businessUnit }}
+    tier: ${{ values.tier }}
+    managed-by: backstage
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    description: "${{ values.tier }} applications for ${{ values.businessUnit }}"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  
+  generators:
+    # Matrix generator: Apps × Environments
+    - matrix:
+        generators:
+          # Generator 1: Discover apps from Git with matching BU and Tier
+          - git:
+              repoURL: https://github.com/bcocbo/gitops-apps
+              revision: HEAD
+              files:
+                - path: "values/*/*/metadata.yaml"
+              
+              # Template to extract metadata
+              template:
+                metadata:
+                  labels:
+                    bu: '{{`{{ index .app "businessUnit" }}`}}'
+                    tier: '{{`{{ index .app "tier" }}`}}'
+                    owner: '{{`{{ index .app "owner" }}`}}'
+                    team: '{{`{{ index .app "team" }}`}}'
+          
+          # Generator 2: Environment configurations
+          - list:
+              elements:
+                # Development
+                - env: dev
+                  cluster: https://kubernetes.default.svc
+                  namespace: ${{ values.businessUnit }}-dev
+                  project: ${{ values.businessUnit }}-dev
+                  syncWave: "10"
+                
+                # Staging
+                - env: staging
+                  cluster: https://kubernetes.default.svc
+                  namespace: ${{ values.businessUnit }}-staging
+                  project: ${{ values.businessUnit }}-staging
+                  syncWave: "20"
+                
+                # Production
+                - env: prod
+                  cluster: https://kubernetes.default.svc
+                  namespace: ${{ values.businessUnit }}-prod
+                  project: ${{ values.businessUnit }}-prod
+                  syncWave: "30"
+  
+  # Filter: Only apps matching this BU and Tier
+  template:
+    metadata:
+      name: '{{`{{ index .app "name" }}`}}-{{`{{ .env }}`}}'
+      namespace: argocd-${{ values.businessUnit }}
+      labels:
+        app: '{{`{{ index .app "name" }}`}}'
+        environment: '{{`{{ .env }}`}}'
+        bu: ${{ values.businessUnit }}
+        tier: ${{ values.tier }}
+        owner: '{{`{{ index .app "owner" }}`}}'
+        team: '{{`{{ index .app "team" }}`}}'
+        managed-by: applicationset
+      annotations:
+        # Notifications
+        notifications.argoproj.io/subscribe.on-deployed.slack: ${{ values.businessUnit }}-deployments
+        notifications.argoproj.io/subscribe.on-health-degraded.slack: ${{ values.businessUnit }}-alerts
+        notifications.argoproj.io/subscribe.on-sync-failed.slack: ${{ values.businessUnit }}-alerts
+        
+        # Ownership
+        owner: '{{`{{ index .app "owner" }}`}}'
+        team: '{{`{{ index .app "team" }}`}}'
+        
+        # Links
+        docs: 'https://docs.company.com/apps/{{`{{ index .app "name" }}`}}'
+        runbook: 'https://runbooks.company.com/{{`{{ index .app "name" }}`}}'
+        dashboard: 'https://grafana.company.com/d/{{`{{ index .app "name" }}`}}'
+        
+        # Sync wave
+        argocd.argoproj.io/sync-wave: '{{`{{ .syncWave }}`}}'
+    
+    spec:
+      project: '{{`{{ .project }}`}}'
+      
+      source:
+        repoURL: https://github.com/bcocbo/eks_baseline_chart_Helm
+        targetRevision: {% if values.tier == 'tier1' %}v2.0.0{% else %}HEAD{% endif %}
+        path: .
+        helm:
+          releaseName: '{{`{{ index .app "name" }}`}}'
+          
+          # Load multiple value files
+          valueFiles:
+            # Base values for tier
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/base/common-${{ values.tier }}.yaml
+            # App-specific values
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{`{{ .path }}`}}/metadata.yaml
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{`{{ .path }}`}}/version.yaml
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{`{{ .path }}`}}/settings.yaml
+          
+          # Override parameters from metadata
+          parameters:
+            - name: microservice.name
+              value: '{{`{{ index .app "name" }}`}}'
+            - name: microservice.namespace
+              value: '{{`{{ .namespace }}`}}'
+            - name: microservice.replicas
+              value: '{{`{{ index .deployment.replicas .env }}`}}'
+            - name: tier
+              value: ${{ values.tier }}
+            - name: bu
+              value: ${{ values.businessUnit }}
+      
+      destination:
+        server: '{{`{{ .cluster }}`}}'
+        namespace: '{{`{{ .namespace }}`}}'
+      
+      syncPolicy:
+        # Sync policy from metadata.yaml
+        {{`{{- $syncPolicy := index .syncPolicy .env }}`}}
+        {{`{{- if index $syncPolicy "automated" }}`}}
+        automated:
+          prune: {{`{{ index $syncPolicy "prune" }}`}}
+          selfHeal: {{`{{ index $syncPolicy "selfHeal" }}`}}
+        {{`{{- end }}`}}
+        
+        syncOptions:
+          - CreateNamespace=true
+          - PruneLast=true
+          - RespectIgnoreDifferences=true
+        
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: {% if values.tier == 'tier1' %}5m{% else %}3m{% endif %}
+      
+      # Health assessment
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas  # Ignore HPA changes
+        - group: ""
+          kind: Secret
+          jsonPointers:
+            - /data  # Ignore secret changes
+      
+      # Revision history
+      revisionHistoryLimit: {% if values.tier == 'tier1' %}10{% else %}5{% endif %}
+      
+      info:
+        - name: 'Tier'
+          value: '${{ values.tier }}'
+        - name: 'Business Unit'
+          value: '${{ values.businessUnit }}'
+        - name: 'Owner'
+          value: '{{`{{ index .app "owner" }}`}}'
+        - name: 'Team'
+          value: '{{`{{ index .app "team" }}`}}'
+        {% if values.tier == 'tier1' %}
+        - name: 'SLA'
+          value: '99.99%'
+        - name: 'On-Call'
+          value: '${{ values.businessUnit }}-oncall@company.com'
+        {% endif %}

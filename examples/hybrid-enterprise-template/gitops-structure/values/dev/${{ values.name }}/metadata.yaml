@@ -1,0 +1,146 @@
+# ⭐ Metadata file for ApplicationSet discovery
+# This file is read by the ApplicationSet Git generator to automatically create Applications
+
+app:
+  name: "${{ values.name }}"
+  businessUnit: "${{ values.businessUnit }}"
+  tier: "${{ values.tier }}"
+  owner: "${{ values.owner }}"
+  team: "${{ values.team }}"
+  description: "${{ values.description }}"
+
+# Deployment configuration per environment
+deployment:
+  replicas:
+    dev: ${{ values.replicasDev }}
+    staging: ${{ values.replicasStaging }}
+    prod: ${{ values.replicasProd }}
+  
+  resources:
+    dev:
+      requests:
+        cpu: "200m"
+        memory: "512Mi"
+      limits:
+        cpu: "500m"
+        memory: "1Gi"
+    
+    staging:
+      requests:
+        cpu: "500m"
+        memory: "1Gi"
+      limits:
+        cpu: "1000m"
+        memory: "2Gi"
+    
+    prod:
+      {% if values.tier == 'tier1' %}
+      requests:
+        cpu: "1000m"
+        memory: "2Gi"
+      limits:
+        cpu: "2000m"
+        memory: "4Gi"
+      {% elif values.tier == 'tier2' %}
+      requests:
+        cpu: "500m"
+        memory: "1Gi"
+      limits:
+        cpu: "1500m"
+        memory: "3Gi"
+      {% else %}
+      requests:
+        cpu: "200m"
+        memory: "512Mi"
+      limits:
+        cpu: "1000m"
+        memory: "2Gi"
+      {% endif %}
+
+# Sync policies per environment
+syncPolicy:
+  dev:
+    automated: true
+    selfHeal: true
+    prune: true
+  
+  staging:
+    {% if values.tier == 'tier1' %}
+    automated: false  # Tier 1: manual sync even in staging
+    {% else %}
+    automated: true
+    {% endif %}
+    selfHeal: true
+    prune: true
+  
+  prod:
+    automated: false  # Always manual for production
+    selfHeal: false
+    prune: false
+
+# Testing configuration
+testing:
+  enableSmokeTests: true
+  enableE2ETests: ${{ values.enableE2ETests }}
+  enablePerformanceTests: {% if values.tier == 'tier1' %}true{% else %}false{% endif %}
+  
+  smokeTests:
+    endpoints:
+      - /health
+      - /api/status
+    timeout: 30s
+  
+  {% if values.enableE2ETests %}
+  e2eTests:
+    framework: playwright
+    timeout: 300s
+    retries: 2
+  {% endif %}
+
+# Promotion configuration
+promotion:
+  autoPromote: ${{ values.enableAutoPromotion }}
+  
+  gates:
+    dev-to-staging:
+      - smoke-tests
+      - health-check
+    
+    staging-to-prod:
+      - e2e-tests
+      {% if values.tier == 'tier1' %}
+      - performance-tests
+      - manual-approval
+      {% endif %}
+
+# Monitoring and alerting
+monitoring:
+  enabled: true
+  
+  sla:
+    {% if values.tier == 'tier1' %}
+    target: "99.99%"
+    {% elif values.tier == 'tier2' %}
+    target: "99.9%"
+    {% else %}
+    target: "99%"
+    {% endif %}
+  
+  alerts:
+    slack:
+      channel: "#${{ values.businessUnit }}-alerts"
+    
+    pagerduty:
+      {% if values.tier == 'tier1' %}
+      enabled: true
+      severity: critical
+      {% else %}
+      enabled: false
+      {% endif %}
+
+# Metadata for tracking
+metadata:
+  createdBy: "backstage"
+  createdAt: "{% raw %}{{ now | date('YYYY-MM-DD') }}{% endraw %}"
+  repository: "${{ values.appRepo }}"
+  chartRepository: "${{ values.chartRepo }}"

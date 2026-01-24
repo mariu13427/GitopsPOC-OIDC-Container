@@ -1,0 +1,79 @@
+# metadata.yaml
+# Este archivo es leído por el ApplicationSet para descubrir la app
+# y extraer metadata importante
+
+app:
+  name: payment-service
+  description: "Payment processing service for e-commerce platform"
+  
+  # Business Unit y Tier (usado para sharding)
+  bu: bu1
+  tier: tier1  # tier1=critical, tier2=normal, tier3=low
+  
+  # Ownership
+  owner: team-payments
+  team: payments-engineering
+  
+  # Repositories
+  repository:
+    source: https://github.com/my-company/payment-service-source
+    config: https://github.com/my-company/payment-service-config
+
+# Contact information
+contacts:
+  slack: "#team-payments"
+  email: "payments@company.com"
+  oncall: "payments-oncall@company.com"
+  pagerduty: "https://company.pagerduty.com/services/PXXXXXX"
+
+# Documentation and monitoring links
+links:
+  docs: "https://docs.company.com/services/payment-service"
+  runbook: "https://runbooks.company.com/payment-service"
+  dashboard: "https://grafana.company.com/d/payment-service"
+  apm: "https://datadog.company.com/apm/service/payment-service"
+  logs: "https://kibana.company.com/app/discover#/?_a=(query:(match:(service:(query:payment-service))))"
+
+# SLA and compliance
+sla:
+  availability: "99.99%"
+  latency_p99: "200ms"
+  error_rate: "0.1%"
+
+compliance:
+  pci_dss: true
+  sox: true
+  gdpr: true
+
+# Dependencies
+dependencies:
+  services:
+    - name: user-service
+      type: http
+      critical: true
+    - name: notification-service
+      type: async
+      critical: false
+  
+  databases:
+    - name: payments-db
+      type: postgresql
+      critical: true
+  
+  external:
+    - name: stripe-api
+      type: http
+      critical: true
+
+# Cost allocation
+cost:
+  center: "engineering"
+  project: "e-commerce-platform"
+  tags:
+    environment: "{{ .env }}"
+    service: "payment-service"
+    team: "payments"
+
+# Configuration version
+version: "2.1.0"
+last_updated: "2026-01-20T10:00:00Z"

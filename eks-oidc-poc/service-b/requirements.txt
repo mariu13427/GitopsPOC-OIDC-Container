@@ -1,0 +1,6 @@
+# Flask web framework
+Flask==3.0.0
+Werkzeug==3.0.1
+
+# HTTP client library (for health check in Dockerfile)
+requests==2.31.0

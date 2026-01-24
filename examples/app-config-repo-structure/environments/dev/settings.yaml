@@ -1,0 +1,326 @@
+# environments/dev/settings.yaml
+# Configuración específica de DEV
+# Este archivo es gestionado manualmente por el equipo
+
+# Application configuration
+config:
+  # Environment name
+  environment: dev
+  
+  # Log level
+  logLevel: debug
+  
+  # Feature flags
+  features:
+    newPaymentFlow: true
+    betaFeatures: true
+    experimentalAPIs: true
+    debugMode: true
+  
+  # API configuration
+  api:
+    port: 8080
+    timeout: 30s
+    rateLimit:
+      enabled: true
+      requestsPerSecond: 100
+      burst: 200
+  
+  # Database configuration
+  database:
+    host: dev-payments-db.company.internal
+    port: 5432
+    name: payments_dev
+    username: payments_app
+    # Password from secret
+    passwordSecretName: payment-service-db-credentials
+    passwordSecretKey: password
+    
+    # Connection pool
+    pool:
+      minConnections: 2
+      maxConnections: 10
+      connectionTimeout: 5s
+      idleTimeout: 10m
+    
+    # SSL
+    ssl:
+      enabled: false
+      mode: disable
+  
+  # Cache configuration (Redis)
+  cache:
+    enabled: true
+    host: dev-redis.company.internal
+    port: 6379
+    database: 0
+    # Password from secret
+    passwordSecretName: payment-service-redis-credentials
+    passwordSecretKey: password
+    
+    # TTL settings
+    ttl:
+      default: 300  # 5 minutes
+      sessions: 3600  # 1 hour
+      tokens: 1800  # 30 minutes
+  
+  # Message queue (RabbitMQ/SQS)
+  queue:
+    enabled: true
+    type: sqs
+    region: us-east-1
+    queues:
+      payments: https://sqs.us-east-1.amazonaws.com/123456789012/dev-payments
+      notifications: https://sqs.us-east-1.amazonaws.com/123456789012/dev-notifications
+    
+    # Consumer settings
+    consumer:
+      concurrency: 5
+      prefetch: 10
+      visibilityTimeout: 30s
+  
+  # External services
+  external:
+    # Stripe API
+    stripe:
+      apiUrl: https://api.stripe.com
+      apiVersion: "2023-10-16"
+      # API key from secret
+      apiKeySecretName: payment-service-stripe-credentials
+      apiKeySecretKey: api_key
+      timeout: 10s
+      retries: 3
+    
+    # User service
+    userService:
+      url: http://user-service.bu1-dev.svc.cluster.local:8080
+      timeout: 5s
+      retries: 2
+    
+    # Notification service
+    notificationService:
+      url: http://notification-service.bu1-dev.svc.cluster.local:8080
+      timeout: 3s
+      retries: 1
+      async: true
+
+# Monitoring and observability
+monitoring:
+  enabled: true
+  
+  # Metrics
+  metrics:
+    enabled: true
+    port: 8080
+    path: /metrics
+  
+  # Tracing (Jaeger/DataDog)
+  tracing:
+    enabled: true
+    serviceName: payment-service
+    agentHost: datadog-agent.monitoring.svc.cluster.local
+    agentPort: 8126
+    sampleRate: 1.0  # 100% in dev
+  
+  # Logging
+  logging:
+    format: json
+    level: debug
+    outputs:
+      - stdout
+      - file
+    file:
+      path: /var/log/payment-service.log
+      maxSize: 100  # MB
+      maxBackups: 3
+      maxAge: 7  # days
+
+# Security
+security:
+  # CORS
+  cors:
+    enabled: true
+    allowedOrigins:
+      - "http://localhost:3000"
+      - "https://dev.company.com"
+    allowedMethods:
+      - GET
+      - POST
+      - PUT
+      - DELETE
+    allowedHeaders:
+      - "*"
+    allowCredentials: true
+  
+  # Rate limiting
+  rateLimit:
+    enabled: true
+    requestsPerMinute: 1000
+    burstSize: 100
+  
+  # Authentication
+  auth:
+    enabled: true
+    type: jwt
+    issuer: https://auth.company.com
+    audience: payment-service
+    # Public key from secret
+    publicKeySecretName: payment-service-auth-keys
+    publicKeySecretKey: public_key
+
+# Service mesh (Istio)
+serviceMesh:
+  enabled: true
+  
+  # Traffic management
+  traffic:
+    # Connection pool
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 100
+        http2MaxRequests: 100
+        maxRequestsPerConnection: 2
+    
+    # Outlier detection
+    outlierDetection:
+      consecutiveErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+  
+  # Retry policy
+  retry:
+    attempts: 3
+    perTryTimeout: 2s
+    retryOn: "5xx,reset,connect-failure,refused-stream"
+  
+  # Timeout
+  timeout: 30s
+
+# Ingress configuration
+ingress:
+  enabled: true
+  className: nginx
+  
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  
+  hosts:
+    - host: payment-service-dev.company.com
+      paths:
+        - path: /
+          pathType: Prefix
+  
+  tls:
+    - secretName: payment-service-dev-tls
+      hosts:
+        - payment-service-dev.company.com
+
+# Service account and RBAC
+serviceAccount:
+  create: true
+  name: payment-service
+  annotations:
+    # IRSA for AWS access
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/dev-payment-service-role
+
+# Pod security
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Volumes
+volumes:
+  # Temporary directory
+  - name: tmp
+    emptyDir: {}
+  
+  # Cache directory
+  - name: cache
+    emptyDir:
+      sizeLimit: 1Gi
+
+volumeMounts:
+  - name: tmp
+    mountPath: /tmp
+  - name: cache
+    mountPath: /app/cache
+
+# Environment variables
+env:
+  - name: ENVIRONMENT
+    value: "dev"
+  
+  - name: LOG_LEVEL
+    value: "debug"
+  
+  - name: PORT
+    value: "8080"
+  
+  # Database URL (constructed from secret)
+  - name: DATABASE_URL
+    valueFrom:
+      secretKeyRef:
+        name: payment-service-db-credentials
+        key: url
+  
+  # Redis URL
+  - name: REDIS_URL
+    valueFrom:
+      secretKeyRef:
+        name: payment-service-redis-credentials
+        key: url
+
+# External secrets (using External Secrets Operator)
+externalSecrets:
+  - name: payment-service-db-credentials
+    backend: aws-secrets-manager
+    region: us-east-1
+    data:
+      - key: dev/payment-service/database
+        property: password
+      - key: dev/payment-service/database
+        property: url
+  
+  - name: payment-service-redis-credentials
+    backend: aws-secrets-manager
+    region: us-east-1
+    data:
+      - key: dev/payment-service/redis
+        property: password
+      - key: dev/payment-service/redis
+        property: url
+  
+  - name: payment-service-stripe-credentials
+    backend: aws-secrets-manager
+    region: us-east-1
+    data:
+      - key: dev/payment-service/stripe
+        property: api_key
+  
+  - name: payment-service-auth-keys
+    backend: aws-secrets-manager
+    region: us-east-1
+    data:
+      - key: dev/payment-service/auth
+        property: public_key
+
+# Metadata
+metadata:
+  updated_at: "2026-01-20T10:00:00Z"
+  updated_by: "team-payments"
+  notes: "Development environment configuration"

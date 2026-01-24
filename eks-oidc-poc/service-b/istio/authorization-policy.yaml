@@ -1,0 +1,37 @@
+
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: service-b-require-jwt
+  namespace: serviceb
+spec:
+  selector:
+    matchLabels:
+      app: service-b
+  action: ALLOW
+  rules:
+  # 1) Health sin autenticación
+  - to:
+    - operation:
+        methods: ["GET"]
+        paths: ["/health"]
+
+  # 2) Solo el SA 'service-a-sa' del namespace 'servicea' (por JWT)
+  - from:
+    - source:
+        # Acepta cualquier principal con JWT validado; se filtra en 'when'
+        requestPrincipals: ["*"]
+    to:
+    - operation:
+        methods: ["GET"]            # ajusta los métodos que quieras permitir
+        paths: ["/api/endpoint"]    # o usa prefijo: ["/api/*"]
+    when:
+    - key: request.auth.claims[iss]
+      values:
+        - "https://oidc.eks.us-east-1.amazonaws.com/id/0E7ED1F165100FA561091B93CACAAA2C"
+    - key: request.auth.claims[aud]
+      values:
+        - "custom-audience"
+    - key: request.auth.claims[sub]
+      values:
+        - "system:serviceaccount:servicea:service-a-sa"

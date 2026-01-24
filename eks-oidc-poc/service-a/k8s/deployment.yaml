@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service-a
+  namespace: servicea
+  labels:
+    app: service-a
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: service-a
+  template:
+    metadata:
+      labels:
+        app: service-a
+    spec:
+      serviceAccountName: service-a-sa
+      
+      # Security Context a nivel de Pod
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      
+      containers:
+      - name: service-a
+        image: 226633502530.dkr.ecr.us-east-1.amazonaws.com/servicea:latest
+        imagePullPolicy: IfNotPresent
+        
+        # Security Context a nivel de Container
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1000
+          capabilities:
+            drop:
+            - ALL
+        
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        env:
+        - name: SERVICE_B_URL
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: SERVICE_B_URL
+        - name: OIDC_AUDIENCE
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: OIDC_AUDIENCE
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: LOG_LEVEL
+        - name: TOKEN_PATH
+          value: "/var/run/secrets/tokens/oidc-token"
+        volumeMounts:
+        - name: oidc-token
+          mountPath: /var/run/secrets/tokens
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+        - name: cache
+          mountPath: /home/appuser/.cache
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+      volumes:
+      - name: oidc-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              path: oidc-token
+              expirationSeconds: 3600
+              audience: "custom-audience"
+      - name: tmp
+        emptyDir: {}
+      - name: cache
+        emptyDir: {}

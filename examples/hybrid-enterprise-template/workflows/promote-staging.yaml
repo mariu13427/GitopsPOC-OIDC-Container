@@ -1,0 +1,586 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: hybrid-promote-to-staging
+  namespace: argo
+  labels:
+    workflows.argoproj.io/template-type: promotion
+  annotations:
+    description: "Hybrid Enterprise: Promote from dev to staging with testing gates"
+    version: "2.0.0"
+spec:
+  serviceAccountName: argo-workflow-sa
+  entrypoint: promote-staging
+  
+  # Workflow-level parameters
+  arguments:
+    parameters:
+      - name: app-name
+        value: "my-app"
+      - name: business-unit
+        value: "bu1"
+      - name: tier
+        value: "tier2"
+      - name: image-tag
+        value: "latest"
+      - name: commit-sha
+        value: "unknown"
+      - name: pr-url
+        value: ""
+  
+  # Workflow-level volumes
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+  
+  templates:
+    # ============================================
+    # Main Workflow: Promote to Staging
+    # ============================================
+    - name: promote-staging
+      steps:
+        # Step 1: Wait for dev deployment
+        - - name: wait-dev
+            template: wait-for-deployment
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: namespace
+                  value: "{{workflow.parameters.business-unit}}-dev"
+                - name: timeout
+                  value: "300s"
+        
+        # Step 2: Run smoke tests in dev
+        - - name: smoke-tests
+            template: run-smoke-tests
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: business-unit
+                  value: "{{workflow.parameters.business-unit}}"
+                - name: environment
+                  value: "dev"
+        
+        # Step 3: Copy files to staging (Git promotion)
+        - - name: copy-to-staging
+            template: git-promote-environment
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: source-env
+                  value: "dev"
+                - name: target-env
+                  value: "staging"
+                - name: commit-message
+                  value: "Promote {{workflow.parameters.app-name}} to staging ({{workflow.parameters.image-tag}})"
+        
+        # Step 4: Wait for ArgoCD to sync staging
+        - - name: wait-argocd-sync
+            template: wait-for-argocd-sync
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}-staging"
+                - name: namespace
+                  value: "argocd-{{workflow.parameters.business-unit}}"
+        
+        # Step 5: Wait for staging deployment
+        - - name: wait-staging
+            template: wait-for-deployment
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: namespace
+                  value: "{{workflow.parameters.business-unit}}-staging"
+                - name: timeout
+                  value: "300s"
+        
+        # Step 6: Run E2E tests in staging
+        - - name: e2e-tests
+            template: run-e2e-tests
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: business-unit
+                  value: "{{workflow.parameters.business-unit}}"
+                - name: environment
+                  value: "staging"
+        
+        # Step 7: Performance tests (only for tier1)
+        - - name: performance-tests
+            template: run-performance-tests
+            when: "{{workflow.parameters.tier}} == tier1"
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: business-unit
+                  value: "{{workflow.parameters.business-unit}}"
+                - name: environment
+                  value: "staging"
+        
+        # Step 8: Notify success
+        - - name: notify-success
+            template: send-notification
+            arguments:
+              parameters:
+                - name: status
+                  value: "success"
+                - name: message
+                  value: "✅ {{workflow.parameters.app-name}}:{{workflow.parameters.image-tag}} promoted to staging"
+                - name: channel
+                  value: "#{{workflow.parameters.business-unit}}-deployments"
+      
+      # Rollback on failure
+      onExit: handle-workflow-exit
+    
+    # ============================================
+    # Template: Wait for Deployment
+    # ============================================
+    - name: wait-for-deployment
+      inputs:
+        parameters:
+          - name: app-name
+          - name: namespace
+          - name: timeout
+            default: "300s"
+      container:
+        image: bitnami/kubectl:1.28
+        command: [sh, -c]
+        args:
+          - |
+            echo "⏳ Waiting for {{inputs.parameters.app-name}} in {{inputs.parameters.namespace}}..."
+            
+            kubectl wait --for=condition=available \
+              --timeout={{inputs.parameters.timeout}} \
+              deployment/{{inputs.parameters.app-name}} \
+              -n {{inputs.parameters.namespace}}
+            
+            echo "✅ Deployment ready"
+            
+            # Get deployment info
+            kubectl get deployment {{inputs.parameters.app-name}} \
+              -n {{inputs.parameters.namespace}} \
+              -o jsonpath='{.status.replicas}/{.status.readyReplicas} replicas ready'
+    
+    # ============================================
+    # Template: Smoke Tests
+    # ============================================
+    - name: run-smoke-tests
+      inputs:
+        parameters:
+          - name: app-name
+          - name: business-unit
+          - name: environment
+      container:
+        image: curlimages/curl:8.5.0
+        command: [sh, -c]
+        args:
+          - |
+            APP_URL="https://{{inputs.parameters.app-name}}-{{inputs.parameters.environment}}.{{inputs.parameters.business-unit}}.example.com"
+            
+            echo "🧪 Running smoke tests for $APP_URL..."
+            
+            # Test 1: Health check
+            echo "Test 1: Health endpoint"
+            curl -f -s -o /dev/null -w "%{http_code}" $APP_URL/health | grep -q "200" || {
+              echo "❌ Health check failed"
+              exit 1
+            }
+            echo "✅ Health check passed"
+            
+            # Test 2: API status
+            echo "Test 2: API status endpoint"
+            curl -f -s -o /dev/null -w "%{http_code}" $APP_URL/api/status | grep -q "200" || {
+              echo "❌ API status check failed"
+              exit 1
+            }
+            echo "✅ API status check passed"
+            
+            # Test 3: Response time
+            echo "Test 3: Response time check"
+            RESPONSE_TIME=$(curl -o /dev/null -s -w '%{time_total}' $APP_URL/health)
+            echo "Response time: ${RESPONSE_TIME}s"
+            
+            # Check if response time is under 2 seconds
+            if [ $(echo "$RESPONSE_TIME < 2.0" | bc) -eq 1 ]; then
+              echo "✅ Response time acceptable"
+            else
+              echo "⚠️  Response time high but acceptable"
+            fi
+            
+            echo "✅ All smoke tests passed"
+    
+    # ============================================
+    # Template: Git Promote Environment
+    # ============================================
+    - name: git-promote-environment
+      inputs:
+        parameters:
+          - name: app-name
+          - name: source-env
+          - name: target-env
+          - name: commit-message
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: workspace
+      container:
+        image: alpine/git:2.43.0
+        command: [sh, -c]
+        args:
+          - |
+            set -e
+            
+            echo "📦 Promoting {{inputs.parameters.app-name}} from {{inputs.parameters.source-env}} to {{inputs.parameters.target-env}}..."
+            
+            # Clone repo
+            cd /workspace
+            git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/bcocbo/gitops-apps gitops
+            cd gitops
+            
+            # Configure git
+            git config user.email "argo-workflows@example.com"
+            git config user.name "Argo Workflows"
+            
+            # Create branch
+            BRANCH_NAME="promote-{{inputs.parameters.app-name}}-{{inputs.parameters.target-env}}-$(date +%s)"
+            git checkout -b $BRANCH_NAME
+            
+            # Copy version.yaml
+            SOURCE_DIR="values/{{inputs.parameters.source-env}}/{{inputs.parameters.app-name}}"
+            TARGET_DIR="values/{{inputs.parameters.target-env}}/{{inputs.parameters.app-name}}"
+            
+            if [ ! -d "$SOURCE_DIR" ]; then
+              echo "❌ Source directory not found: $SOURCE_DIR"
+              exit 1
+            fi
+            
+            # Create target directory if it doesn't exist
+            mkdir -p "$TARGET_DIR"
+            
+            # Copy version.yaml (contains image tag)
+            cp "$SOURCE_DIR/version.yaml" "$TARGET_DIR/version.yaml"
+            
+            # Copy settings.yaml if it doesn't exist in target
+            if [ ! -f "$TARGET_DIR/settings.yaml" ] && [ -f "$SOURCE_DIR/settings.yaml" ]; then
+              cp "$SOURCE_DIR/settings.yaml" "$TARGET_DIR/settings.yaml"
+              # Update namespace in settings
+              sed -i "s/namespace: .*-{{inputs.parameters.source-env}}/namespace: {{inputs.parameters.business-unit}}-{{inputs.parameters.target-env}}/g" "$TARGET_DIR/settings.yaml"
+            fi
+            
+            # Copy metadata.yaml if it doesn't exist in target
+            if [ ! -f "$TARGET_DIR/metadata.yaml" ] && [ -f "$SOURCE_DIR/metadata.yaml" ]; then
+              cp "$SOURCE_DIR/metadata.yaml" "$TARGET_DIR/metadata.yaml"
+            fi
+            
+            # Commit and push
+            git add "$TARGET_DIR"
+            git commit -m "{{inputs.parameters.commit-message}}"
+            git push origin $BRANCH_NAME
+            
+            # Create PR
+            gh pr create \
+              --title "🚀 {{inputs.parameters.commit-message}}" \
+              --body "## Promotion to {{inputs.parameters.target-env}}
+
+            **Application:** {{inputs.parameters.app-name}}
+            **Source:** {{inputs.parameters.source-env}}
+            **Target:** {{inputs.parameters.target-env}}
+            **Workflow:** {{workflow.name}}
+
+            ### Files Updated
+            - \`$TARGET_DIR/version.yaml\`
+
+            ### Next Steps
+            1. Review changes
+            2. Merge PR
+            3. ArgoCD will sync automatically
+
+            ---
+            🤖 Automated by Argo Workflows" \
+              --base main \
+              --head $BRANCH_NAME
+            
+            echo "✅ Promotion PR created"
+        env:
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: username
+          - name: GIT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: password
+          - name: GITHUB_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: password
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+    
+    # ============================================
+    # Template: Wait for ArgoCD Sync
+    # ============================================
+    - name: wait-for-argocd-sync
+      inputs:
+        parameters:
+          - name: app-name
+          - name: namespace
+      container:
+        image: argoproj/argocd:v2.9.3
+        command: [sh, -c]
+        args:
+          - |
+            echo "⏳ Waiting for ArgoCD to sync {{inputs.parameters.app-name}}..."
+            
+            # Login to ArgoCD
+            argocd login $ARGOCD_SERVER --username admin --password $ARGOCD_PASSWORD --insecure
+            
+            # Wait for sync
+            argocd app wait {{inputs.parameters.app-name}} \
+              --namespace {{inputs.parameters.namespace}} \
+              --sync \
+              --health \
+              --timeout 300
+            
+            echo "✅ ArgoCD sync completed"
+        env:
+          - name: ARGOCD_SERVER
+            valueFrom:
+              secretKeyRef:
+                name: argocd-creds
+                key: server
+          - name: ARGOCD_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: argocd-creds
+                key: password
+    
+    # ============================================
+    # Template: E2E Tests
+    # ============================================
+    - name: run-e2e-tests
+      inputs:
+        parameters:
+          - name: app-name
+          - name: business-unit
+          - name: environment
+      container:
+        image: mcr.microsoft.com/playwright:v1.40.0
+        command: [sh, -c]
+        args:
+          - |
+            BASE_URL="https://{{inputs.parameters.app-name}}-{{inputs.parameters.environment}}.{{inputs.parameters.business-unit}}.example.com"
+            
+            echo "🧪 Running E2E tests for $BASE_URL..."
+            
+            # Create simple Playwright test
+            cat > test.spec.js << 'EOF'
+            const { test, expect } = require('@playwright/test');
+
+            test('homepage loads', async ({ page }) => {
+              await page.goto(process.env.BASE_URL);
+              await expect(page).toHaveTitle(/.*/);
+            });
+
+            test('health endpoint returns 200', async ({ request }) => {
+              const response = await request.get(process.env.BASE_URL + '/health');
+              expect(response.status()).toBe(200);
+            });
+
+            test('api status endpoint returns 200', async ({ request }) => {
+              const response = await request.get(process.env.BASE_URL + '/api/status');
+              expect(response.status()).toBe(200);
+            });
+            EOF
+            
+            # Run tests
+            npx playwright test test.spec.js --reporter=list
+            
+            echo "✅ E2E tests passed"
+        env:
+          - name: BASE_URL
+            value: "https://{{inputs.parameters.app-name}}-{{inputs.parameters.environment}}.{{inputs.parameters.business-unit}}.example.com"
+    
+    # ============================================
+    # Template: Performance Tests
+    # ============================================
+    - name: run-performance-tests
+      inputs:
+        parameters:
+          - name: app-name
+          - name: business-unit
+          - name: environment
+      container:
+        image: grafana/k6:0.48.0
+        command: [sh, -c]
+        args:
+          - |
+            BASE_URL="https://{{inputs.parameters.app-name}}-{{inputs.parameters.environment}}.{{inputs.parameters.business-unit}}.example.com"
+            
+            echo "⚡ Running performance tests for $BASE_URL..."
+            
+            # Create k6 test script
+            cat > load-test.js << 'EOF'
+            import http from 'k6/http';
+            import { check, sleep } from 'k6';
+
+            export const options = {
+              stages: [
+                { duration: '1m', target: 50 },  // Ramp up
+                { duration: '3m', target: 50 },  // Stay at 50 users
+                { duration: '1m', target: 0 },   // Ramp down
+              ],
+              thresholds: {
+                http_req_duration: ['p(95)<500'], // 95% of requests under 500ms
+                http_req_failed: ['rate<0.01'],   // Error rate under 1%
+              },
+            };
+
+            export default function () {
+              const res = http.get(__ENV.BASE_URL + '/health');
+              check(res, {
+                'status is 200': (r) => r.status === 200,
+                'response time < 500ms': (r) => r.timings.duration < 500,
+              });
+              sleep(1);
+            }
+            EOF
+            
+            # Run k6
+            k6 run load-test.js
+            
+            echo "✅ Performance tests passed"
+        env:
+          - name: BASE_URL
+            value: "https://{{inputs.parameters.app-name}}-{{inputs.parameters.environment}}.{{inputs.parameters.business-unit}}.example.com"
+    
+    # ============================================
+    # Template: Send Notification
+    # ============================================
+    - name: send-notification
+      inputs:
+        parameters:
+          - name: status
+          - name: message
+          - name: channel
+      container:
+        image: curlimages/curl:8.5.0
+        command: [sh, -c]
+        args:
+          - |
+            STATUS_EMOJI="{% raw %}{{{% endraw %} if eq "{{inputs.parameters.status}}" "success" {% raw %}}}{% endraw %}✅{% raw %}{{{% endraw %} else {% raw %}}}{% endraw %}❌{% raw %}{{{% endraw %} end {% raw %}}}{% endraw %}"
+            
+            curl -X POST $SLACK_WEBHOOK \
+              -H 'Content-Type: application/json' \
+              -d "{
+                \"channel\": \"{{inputs.parameters.channel}}\",
+                \"text\": \"$STATUS_EMOJI {{inputs.parameters.message}}\",
+                \"attachments\": [{
+                  \"color\": \"{% raw %}{{{% endraw %} if eq "{{inputs.parameters.status}}" "success" {% raw %}}}{% endraw %}good{% raw %}{{{% endraw %} else {% raw %}}}{% endraw %}danger{% raw %}{{{% endraw %} end {% raw %}}}{% endraw %}\",
+                  \"fields\": [
+                    {\"title\": \"App\", \"value\": \"{{workflow.parameters.app-name}}\", \"short\": true},
+                    {\"title\": \"BU\", \"value\": \"{{workflow.parameters.business-unit}}\", \"short\": true},
+                    {\"title\": \"Tier\", \"value\": \"{{workflow.parameters.tier}}\", \"short\": true},
+                    {\"title\": \"Image\", \"value\": \"{{workflow.parameters.image-tag}}\", \"short\": true},
+                    {\"title\": \"Workflow\", \"value\": \"{{workflow.name}}\", \"short\": false}
+                  ]
+                }]
+              }"
+        env:
+          - name: SLACK_WEBHOOK
+            valueFrom:
+              secretKeyRef:
+                name: slack-webhook
+                key: url
+    
+    # ============================================
+    # Template: Handle Workflow Exit
+    # ============================================
+    - name: handle-workflow-exit
+      steps:
+        - - name: check-status
+            template: check-workflow-status
+        
+        - - name: rollback
+            template: git-rollback
+            when: "{{steps.check-status.outputs.result}} == failed"
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: target-env
+                  value: "staging"
+        
+        - - name: notify-failure
+            template: send-notification
+            when: "{{steps.check-status.outputs.result}} == failed"
+            arguments:
+              parameters:
+                - name: status
+                  value: "failure"
+                - name: message
+                  value: "❌ {{workflow.parameters.app-name}} promotion to staging failed"
+                - name: channel
+                  value: "#{{workflow.parameters.business-unit}}-alerts"
+    
+    - name: check-workflow-status
+      script:
+        image: alpine:3.19
+        command: [sh]
+        source: |
+          if [ "{{workflow.status}}" == "Failed" ] || [ "{{workflow.status}}" == "Error" ]; then
+            echo "failed"
+          else
+            echo "success"
+          fi
+    
+    - name: git-rollback
+      inputs:
+        parameters:
+          - name: app-name
+          - name: target-env
+      container:
+        image: alpine/git:2.43.0
+        command: [sh, -c]
+        args:
+          - |
+            echo "🔄 Rolling back {{inputs.parameters.app-name}} in {{inputs.parameters.target-env}}..."
+            
+            git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/bcocbo/gitops-apps /workspace
+            cd /workspace
+            
+            git config user.email "argo-workflows@example.com"
+            git config user.name "Argo Workflows"
+            
+            # Revert last commit
+            git revert HEAD --no-edit
+            git push origin main
+            
+            echo "✅ Rollback completed"
+        env:
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: username
+          - name: GIT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: password

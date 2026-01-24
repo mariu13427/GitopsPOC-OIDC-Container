@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service-a
+  namespace: servicea
+  labels:
+    app: service-a
+    version: tokenrequest
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: service-a
+  template:
+    metadata:
+      labels:
+        app: service-a
+        version: tokenrequest
+    spec:
+      serviceAccountName: service-a-aws-sa
+      
+      # Security Context a nivel de Pod
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      
+      containers:
+      - name: service-a
+        image: 226633502530.dkr.ecr.us-east-1.amazonaws.com/servicea:tokenrequest
+        imagePullPolicy: IfNotPresent
+        
+        # Security Context a nivel de Container
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1000
+          capabilities:
+            drop:
+            - ALL
+        
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        
+        env:
+        - name: SERVICE_B_URL
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: SERVICE_B_URL
+        - name: OIDC_AUDIENCE
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: OIDC_AUDIENCE
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: service-a-config
+              key: LOG_LEVEL
+        # TokenRequest API configuration
+        - name: USE_TOKEN_REQUEST_API
+          value: "true"
+        - name: TOKEN_SERVICE_ACCOUNT
+          value: "service-a-oidc-sa"
+        - name: TOKEN_NAMESPACE
+          value: "servicea"
+        - name: TOKEN_EXPIRATION_SECONDS
+          value: "600"  # 10 minutos
+        - name: TOKEN_REFRESH_THRESHOLD
+          value: "120"  # Renovar 2 minutos antes
+        
+        volumeMounts:
+        # NO hay volumen proyectado con token
+        # Token se obtiene vía API y se almacena en memoria
+        - name: tmp
+          mountPath: /tmp
+        - name: cache
+          mountPath: /home/appuser/.cache
+        
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+      
+      volumes:
+      # Solo volúmenes emptyDir para escritura temporal
+      # NO hay volumen proyectado con serviceAccountToken
+      - name: tmp
+        emptyDir: {}
+      - name: cache
+        emptyDir: {}

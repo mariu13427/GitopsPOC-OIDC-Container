@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-a-config
+  namespace: servicea
+  labels:
+    app: service-a
+data:
+  # URL of Service B in the remote cluster
+  # Replace with actual Service B URL after deployment
+  SERVICE_B_URL: "https://serviceb.pocarqnube.com"
+  
+  # Custom OIDC audience for token validation
+  OIDC_AUDIENCE: "custom-audience"
+  
+  # Logging level (DEBUG, INFO, WARNING, ERROR)
+  LOG_LEVEL: "INFO"

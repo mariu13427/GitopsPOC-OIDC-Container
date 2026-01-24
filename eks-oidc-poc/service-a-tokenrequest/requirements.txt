@@ -1,0 +1,23 @@
+# Flask web framework
+Flask==3.0.0
+Werkzeug==3.0.1
+
+# HTTP client library
+requests==2.31.0
+urllib3==2.1.0
+
+# JWT token handling
+PyJWT==2.8.0
+
+# Kubernetes Python client for TokenRequest API
+kubernetes==28.1.0
+
+# Environment variable management
+python-dotenv==1.0.0
+
+# Testing dependencies
+pytest==7.4.3
+pytest-mock==3.12.0
+
+# Additional testing utilities
+pytest-cov==4.1.0

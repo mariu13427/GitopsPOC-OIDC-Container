@@ -1,0 +1,136 @@
+# Application-specific settings
+# Customize these values for your application
+
+microservice:
+  name: "${{ values.name }}"
+  namespace: "${{ values.businessUnit }}-dev"
+  port: 8000
+  replicas: ${{ values.replicasDev }}
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+# Ingress configuration
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: "${{ values.name }}-dev.${{ values.businessUnit }}.example.com"
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: "${{ values.name }}-dev-tls"
+      hosts:
+        - "${{ values.name }}-dev.${{ values.businessUnit }}.example.com"
+
+# Health checks
+healthCheck:
+  liveness:
+    enabled: true
+    path: /health
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  
+  readiness:
+    enabled: true
+    path: /health
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Resource limits (from metadata.yaml)
+resources:
+  requests:
+    cpu: "200m"
+    memory: "512Mi"
+  limits:
+    cpu: "500m"
+    memory: "1Gi"
+
+# Environment variables
+env:
+  - name: ENVIRONMENT
+    value: "dev"
+  - name: LOG_LEVEL
+    value: "debug"
+  - name: APP_NAME
+    value: "${{ values.name }}"
+  - name: BUSINESS_UNIT
+    value: "${{ values.businessUnit }}"
+
+# ConfigMap data (optional)
+configMap:
+  enabled: false
+  data: {}
+
+# Secrets (optional - use external secrets operator in production)
+secrets:
+  enabled: false
+  data: {}
+
+# Autoscaling (disabled in dev)
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 80
+
+# Pod disruption budget (disabled in dev)
+podDisruptionBudget:
+  enabled: false
+
+# Network policies
+networkPolicy:
+  enabled: true
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: ingress-nginx
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+
+# Service mesh (Istio)
+istio:
+  enabled: false
+  virtualService:
+    enabled: false
+  destinationRule:
+    enabled: false
+
+# Monitoring
+monitoring:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    path: /metrics
+  
+  grafanaDashboard:
+    enabled: true
+    folder: "${{ values.businessUnit }}"
+
+# Logging
+logging:
+  enabled: true
+  format: json
+  level: debug

@@ -1,0 +1,357 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: hybrid-enterprise-argocd-template
+  title: Hybrid Enterprise - ArgoCD ApplicationSet
+  description: |
+    Template enterprise para desplegar aplicaciones usando ApplicationSet, Argo Workflows y sharding por BU/Tier.
+    Soporta 1000+ aplicaciones con testing gates automatizados.
+  tags:
+    - argocd
+    - applicationset
+    - argo-workflows
+    - gitops
+    - kubernetes
+    - enterprise
+    - hybrid
+spec:
+  owner: user:guest
+  type: service
+
+  parameters:
+    - title: Información de la Aplicación
+      required:
+        - name
+        - businessUnit
+        - tier
+      properties:
+        name:
+          title: Nombre de la Aplicación
+          type: string
+          description: Nombre único de la aplicación (ej. payment-service)
+          ui:autofocus: true
+          pattern: '^[a-z0-9-]+$'
+          maxLength: 50
+        
+        businessUnit:
+          title: Business Unit
+          type: string
+          description: Unidad de negocio responsable
+          default: bu1
+          enum:
+            - bu1
+            - bu2
+            - bu3
+            - platform
+          enumNames:
+            - 'BU1 - E-commerce'
+            - 'BU2 - Payments'
+            - 'BU3 - Analytics'
+            - 'Platform - Shared Services'
+        
+        tier:
+          title: Application Tier
+          type: string
+          description: Criticidad de la aplicación
+          default: tier2
+          enum:
+            - tier1
+            - tier2
+            - tier3
+          enumNames:
+            - 'Tier 1 - Critical (99.99% SLA, manual prod deploy)'
+            - 'Tier 2 - Normal (99.9% SLA, automated staging)'
+            - 'Tier 3 - Low Priority (99% SLA, fully automated)'
+        
+        description:
+          title: Descripción
+          type: string
+          description: Descripción breve de la aplicación
+          default: Aplicación desplegada con estrategia híbrida enterprise
+        
+        owner:
+          title: Owner
+          type: string
+          description: Equipo responsable (ej. team-platform)
+          default: team-platform
+        
+        team:
+          title: Team
+          type: string
+          description: Nombre del equipo
+          default: platform-engineering
+
+    - title: Tipo de Aplicación
+      required:
+        - applicationType
+      properties:
+        applicationType:
+          title: Tipo de Aplicación
+          type: string
+          description: Selecciona el tipo de aplicación
+          default: custom
+          enum:
+            - custom
+            - prebuilt
+          enumNames:
+            - 'Aplicación Python (con código fuente)'
+            - 'Imagen Preconstruida (nginx, redis, etc.)'
+      dependencies:
+        applicationType:
+          oneOf:
+            - properties:
+                applicationType:
+                  enum:
+                    - custom
+            - properties:
+                applicationType:
+                  enum:
+                    - prebuilt
+                image:
+                  title: Imagen Docker
+                  type: string
+                  description: Imagen Docker preconstruida
+                  default: nginxdemos/hello
+                imageTag:
+                  title: Tag de la Imagen
+                  type: string
+                  description: Versión/tag de la imagen
+                  default: latest
+
+    - title: Configuración de Despliegue
+      required:
+        - replicasDev
+        - replicasStaging
+        - replicasProd
+      properties:
+        replicasDev:
+          title: Réplicas en Dev
+          type: number
+          description: Cantidad de pods en desarrollo
+          default: 1
+          minimum: 1
+          maximum: 3
+        
+        replicasStaging:
+          title: Réplicas en Staging
+          type: number
+          description: Cantidad de pods en staging
+          default: 2
+          minimum: 1
+          maximum: 5
+        
+        replicasProd:
+          title: Réplicas en Prod
+          type: number
+          description: Cantidad de pods en producción
+          default: 3
+          minimum: 2
+          maximum: 10
+        
+        enableAutoPromotion:
+          title: Habilitar Promoción Automática
+          type: boolean
+          description: Promoción automática dev→staging con Argo Workflows
+          default: true
+        
+        enableE2ETests:
+          title: Habilitar Tests E2E
+          type: boolean
+          description: Ejecutar tests E2E en staging antes de prod
+          default: true
+
+    - title: Repositorio de la Aplicación
+      required:
+        - repoUrl
+      properties:
+        repoUrl:
+          title: Repositorio para el Código
+          type: string
+          ui:field: RepoUrlPicker
+          ui:options:
+            allowedHosts:
+              - github.com
+            allowedOwners:
+              - bcocbo
+
+  steps:
+    # Paso 1: Crear archivos base
+    - id: fetch-base
+      name: Obtener Template Base
+      action: fetch:template
+      input:
+        url: ./content
+        values:
+          name: ${{ parameters.name }}
+          businessUnit: ${{ parameters.businessUnit }}
+          tier: ${{ parameters.tier }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          team: ${{ parameters.team }}
+          applicationType: ${{ parameters.applicationType }}
+          language: python
+          image: ${{ parameters.image if parameters.applicationType == 'prebuilt' else '' }}
+          imageTag: ${{ parameters.imageTag if parameters.applicationType == 'prebuilt' else 'latest' }}
+          replicasDev: ${{ parameters.replicasDev }}
+          replicasStaging: ${{ parameters.replicasStaging }}
+          replicasProd: ${{ parameters.replicasProd }}
+          enableAutoPromotion: ${{ parameters.enableAutoPromotion }}
+          enableE2ETests: ${{ parameters.enableE2ETests }}
+          repoUrl: ${{ parameters.repoUrl }}
+          isCustomApp: ${{ parameters.applicationType == 'custom' }}
+          isPrebuiltImage: ${{ parameters.applicationType == 'prebuilt' }}
+    
+    # Paso 1b: Agregar archivos de Python (solo si es custom)
+    - id: fetch-python
+      name: Obtener Archivos de Python
+      action: fetch:template
+      if: ${{ parameters.applicationType == 'custom' }}
+      input:
+        url: ./content-python
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+
+    # Paso 2: Publicar el repositorio de la aplicación
+    - id: publish-app
+      name: Publicar Repositorio de Aplicación
+      action: publish:github
+      input:
+        description: ${{ parameters.description }}
+        repoUrl: ${{ parameters.repoUrl }}
+        defaultBranch: main
+        repoVisibility: public
+
+    # Paso 3: Crear estructura GitOps (metadata.yaml + values)
+    - id: create-gitops-structure
+      name: Crear Estructura GitOps
+      action: fetch:template
+      input:
+        url: ./gitops-structure
+        values:
+          name: ${{ parameters.name }}
+          businessUnit: ${{ parameters.businessUnit }}
+          tier: ${{ parameters.tier }}
+          owner: ${{ parameters.owner }}
+          team: ${{ parameters.team }}
+          image: ${{ parameters.image }}
+          imageTag: ${{ parameters.imageTag }}
+          replicasDev: ${{ parameters.replicasDev }}
+          replicasStaging: ${{ parameters.replicasStaging }}
+          replicasProd: ${{ parameters.replicasProd }}
+          chartRepo: https://github.com/bcocbo/eks_baseline_chart_Helm
+          appRepo: ${{ steps['publish-app'].output.remoteUrl }}
+
+    # Paso 4: Publicar en GitOps repo
+    - id: publish-gitops
+      name: Publicar en Repositorio GitOps
+      action: publish:github:pull-request
+      input:
+        repoUrl: github.com?repo=gitops-apps&owner=bcocbo
+        branchName: add-${{ parameters.name }}-${{ parameters.businessUnit }}
+        title: 'feat(${{ parameters.businessUnit }}): Add ${{ parameters.name }} [${{ parameters.tier }}]'
+        description: |
+          ## 🚀 Nueva Aplicación: ${{ parameters.name }}
+          
+          ### Metadata
+          - **Business Unit:** ${{ parameters.businessUnit }}
+          - **Tier:** ${{ parameters.tier }}
+          - **Owner:** ${{ parameters.owner }}
+          - **Team:** ${{ parameters.team }}
+          - **Repositorio:** ${{ steps['publish-app'].output.remoteUrl }}
+          
+          ### Configuración
+          - **Réplicas Dev:** ${{ parameters.replicasDev }}
+          - **Réplicas Staging:** ${{ parameters.replicasStaging }}
+          - **Réplicas Prod:** ${{ parameters.replicasProd }}
+          - **Auto-promoción:** ${{ parameters.enableAutoPromotion }}
+          - **E2E Tests:** ${{ parameters.enableE2ETests }}
+          
+          ### Archivos creados
+          ```
+          values/dev/${{ parameters.name }}/
+            ├── metadata.yaml      ⭐ Detectado por ApplicationSet
+            ├── version.yaml
+            └── settings.yaml
+          ```
+          
+          ### Próximos pasos
+          1. ✅ Merge este PR
+          2. ✅ ApplicationSet detectará automáticamente la app
+          3. ✅ Application será creada en ArgoCD
+          4. ✅ App se desplegará en dev
+          5. ✅ Argo Workflow ejecutará tests y promoción
+          
+          ---
+          🤖 Creado automáticamente por Backstage Hybrid Enterprise Template
+
+    # Paso 5: Registrar en el catálogo
+    - id: register
+      name: Registrar en el Catálogo
+      action: catalog:register
+      input:
+        repoContentsUrl: ${{ steps['publish-app'].output.repoContentsUrl }}
+        catalogInfoPath: '/catalog-info.yaml'
+
+  output:
+    links:
+      - title: Repositorio de la Aplicación
+        url: ${{ steps['publish-app'].output.remoteUrl }}
+      - title: Pull Request GitOps
+        url: ${{ steps['publish-gitops'].output.remoteUrl }}
+      - title: Repositorio GitOps
+        url: https://github.com/bcocbo/gitops-apps
+      - title: Ver en el Catálogo
+        icon: catalog
+        entityRef: ${{ steps['register'].output.entityRef }}
+      - title: ArgoCD Dashboard
+        url: https://argocd-${{ parameters.businessUnit }}.example.com
+      - title: Argo Workflows
+        url: https://argo-workflows.example.com
+    text:
+      - title: 🎉 Aplicación Configurada con Estrategia Híbrida Enterprise
+        content: |
+          ## ✅ Próximos Pasos
+          
+          ### 1. Merge del PR GitOps
+          - Revisa y aprueba el PR: ${{ steps['publish-gitops'].output.remoteUrl }}
+          - Una vez merged, ApplicationSet detectará la app automáticamente
+          
+          ### 2. Verificar Despliegue en Dev
+          - ArgoCD creará la Application automáticamente
+          - Monitorea en: https://argocd-${{ parameters.businessUnit }}.example.com
+          - Namespace: `${{ parameters.businessUnit }}-dev`
+          
+          ### 3. Promoción Automática (si habilitada)
+          {% if values.enableAutoPromotion %}
+          - ✅ Argo Workflow se ejecutará automáticamente
+          - Flujo: Dev → Smoke Tests → Staging → E2E Tests
+          - Monitorea en: https://argo-workflows.example.com
+          {% else %}
+          - ⚠️  Promoción manual requerida
+          - Ejecuta: `argo submit workflows/promote-staging.yaml --parameter app-name=${{ parameters.name }}`
+          {% endif %}
+          
+          ### 4. Despliegue a Producción
+          {% if values.tier == 'tier1' %}
+          - 🔒 Tier 1: Requiere aprobación manual
+          - Contacta al equipo de operaciones
+          {% else %}
+          - ✅ Automático después de pasar tests en staging
+          {% endif %}
+          
+          ### 5. Monitoring
+          - Dashboard: https://grafana.example.com/d/${{ parameters.name }}
+          - Logs: https://kibana.example.com
+          - Alerts: Slack #${{ parameters.businessUnit }}-alerts
+          
+          ---
+          
+          ## 📚 Documentación
+          - [Developer Guide](https://docs.company.com/hybrid-enterprise/developer-guide)
+          - [Troubleshooting](https://docs.company.com/hybrid-enterprise/troubleshooting)
+          - [RBAC & Permissions](https://docs.company.com/hybrid-enterprise/rbac)
+          
+          ## 🆘 Soporte
+          - Slack: #gitops-support
+          - Email: platform-team@company.com

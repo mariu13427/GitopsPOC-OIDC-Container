@@ -1,0 +1,73 @@
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: service-b-jwt-auth
+  namespace: serviceb
+spec:
+  # Selector para aplicar esta política solo a service-b
+  selector:
+    matchLabels:
+      app: service-b
+  
+  # Configuración de validación JWT
+  jwtRules:
+  - issuer: "https://oidc.eks.us-east-1.amazonaws.com/id/0E7ED1F165100FA561091B93CACAAA2C"
+    # IMPORTANTE: Reemplazar REGION-A y CLUSTER_ID_A con los valores reales del Cluster A
+    # 
+    # Para obtener el OIDC issuer del Cluster A, ejecutar:
+    # aws eks describe-cluster --name <cluster-name> --region <region> --query "cluster.identity.oidc.issuer" --output text
+    #
+    # Ejemplo de issuer real:
+    # https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890ABCDEF1234567890
+    
+    jwksUri: "https://oidc.eks.us-east-1.amazonaws.com/id/0E7ED1F165100FA561091B93CACAAA2C/keys"
+    # IMPORTANTE: Reemplazar REGION-A y CLUSTER_ID_A con los mismos valores del issuer
+    # El jwksUri es el endpoint público donde Istio obtiene las claves públicas para validar el JWT
+    #
+    # Ejemplo de jwksUri real:
+    # https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890ABCDEF1234567890/keys
+    
+    audiences:
+    - "custom-audience"
+    # Esta audiencia debe coincidir con la configurada en el volumen proyectado del Service A
+    # Ver: service-a/k8s/deployment.yaml -> volumes.projected.sources.serviceAccountToken.audience
+    
+    # Configuración adicional (opcional)
+    # forwardOriginalToken: true  # Reenvía el token original al backend
+    # fromHeaders:                # Headers donde buscar el token JWT
+    # - name: Authorization
+    #   prefix: "Bearer "
+    # fromParams:                 # Query parameters donde buscar el token
+    # - "access_token"
+
+---
+# NOTAS DE CONFIGURACIÓN:
+#
+# 1. OBTENER OIDC ISSUER DEL CLUSTER A:
+#    aws eks describe-cluster \
+#      --name <nombre-cluster-a> \
+#      --region <region-a> \
+#      --query "cluster.identity.oidc.issuer" \
+#      --output text
+#
+# 2. VERIFICAR ACCESIBILIDAD DEL JWKS ENDPOINT:
+#    El endpoint jwksUri debe ser accesible públicamente desde el Cluster B
+#    Probar con: curl https://oidc.eks.REGION-A.amazonaws.com/id/CLUSTER_ID_A/keys
+#
+# 3. VALIDACIÓN DE TOKENS:
+#    Istio validará automáticamente:
+#    - Firma del JWT usando las claves públicas del jwksUri
+#    - Issuer (iss claim) coincide con el configurado
+#    - Audiencia (aud claim) contiene "custom-audience"
+#    - Expiración (exp claim) no ha pasado
+#    - Not Before (nbf claim) si está presente
+#
+# 4. COMPORTAMIENTO:
+#    - Si el token es válido: La petición continúa y se aplican AuthorizationPolicies
+#    - Si el token es inválido: La petición es rechazada con 401 Unauthorized
+#    - Si no hay token: La petición continúa (usar AuthorizationPolicy para requerir token)
+#
+# 5. TROUBLESHOOTING:
+#    - Ver logs de Istio: kubectl logs -n istio-system -l app=istiod
+#    - Verificar RequestAuthentication: kubectl get requestauthentication -o yaml
+#    - Decodificar token: echo $TOKEN | cut -d'.' -f2 | base64 -d | jq .

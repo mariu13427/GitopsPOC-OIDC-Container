@@ -1,0 +1,44 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: ${{ values.name }}
+  description: ${{ values.description }}
+  annotations:
+    github.com/project-slug: bcocbo/${{ values.name }}
+    argocd/app-name: ${{ values.name }}-dev
+    argocd/app-namespace: argocd-${{ values.businessUnit }}
+    grafana/dashboard-selector: app=${{ values.name }}
+  tags:
+    - ${{ values.businessUnit }}
+    - ${{ values.tier }}
+    - gitops
+    - argocd
+    - argo-workflows
+    - hybrid-enterprise
+  links:
+    - url: https://argocd-${{ values.businessUnit }}.example.com/applications/${{ values.name }}-dev
+      title: ArgoCD Dev
+      icon: dashboard
+    - url: https://argocd-${{ values.businessUnit }}.example.com/applications/${{ values.name }}-staging
+      title: ArgoCD Staging
+      icon: dashboard
+    - url: https://argocd-${{ values.businessUnit }}.example.com/applications/${{ values.name }}-prod
+      title: ArgoCD Prod
+      icon: dashboard
+    - url: https://argo-workflows.example.com
+      title: Argo Workflows
+      icon: work
+    - url: https://grafana.example.com/d/${{ values.name }}
+      title: Grafana Dashboard
+      icon: monitoring
+    - url: https://github.com/bcocbo/gitops-apps/tree/main/values/dev/${{ values.name }}
+      title: GitOps Config
+      icon: code
+spec:
+  type: service
+  lifecycle: production
+  owner: ${{ values.owner }}
+  system: ${{ values.businessUnit }}-platform
+  providesApis: []
+  consumesApis: []
+  dependsOn: []

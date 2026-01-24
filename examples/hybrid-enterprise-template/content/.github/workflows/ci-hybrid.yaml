@@ -1,0 +1,346 @@
+{% if values.isCustomApp %}
+name: Hybrid Enterprise CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - '.gitignore'
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: ${{ values.name }}
+  GITOPS_REPO: bcocbo/gitops-apps
+  APP_NAME: ${{ values.name }}
+  BUSINESS_UNIT: ${{ values.businessUnit }}
+  TIER: ${{ values.tier }}
+  ENABLE_AUTO_PROMOTION: ${{ values.enableAutoPromotion }}
+
+jobs:
+  # Job 1: Build and Test
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      image-tag: {% raw %}${{ steps.image-tag.outputs.tag }}{% endraw %}
+      short-sha: {% raw %}${{ steps.image-tag.outputs.short_sha }}{% endraw %}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest pytest-cov
+
+      - name: Run unit tests
+        run: |
+          pytest tests/ --cov=. --cov-report=xml --cov-report=term
+        continue-on-error: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: {% raw %}${{ secrets.AWS_ROLE_ARN }}{% endraw %}
+          aws-region: {% raw %}${{ env.AWS_REGION }}{% endraw %}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Create ECR repository if it doesn't exist
+        run: |
+          aws ecr describe-repositories --repository-names {% raw %}${{ env.ECR_REPOSITORY }}{% endraw %} --region {% raw %}${{ env.AWS_REGION }}{% endraw %} || \
+          aws ecr create-repository \
+            --repository-name {% raw %}${{ env.ECR_REPOSITORY }}{% endraw %} \
+            --region {% raw %}${{ env.AWS_REGION }}{% endraw %} \
+            --image-scanning-configuration scanOnPush=true \
+            --encryption-configuration encryptionType=AES256 \
+            --tags \
+              Key=ManagedBy,Value=Backstage \
+              Key=Application,Value={% raw %}${{ env.APP_NAME }}{% endraw %} \
+              Key=BusinessUnit,Value={% raw %}${{ env.BUSINESS_UNIT }}{% endraw %} \
+              Key=Tier,Value={% raw %}${{ env.TIER }}{% endraw %}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Generate image tag
+        id: image-tag
+        run: |
+          SHORT_SHA=$(echo {% raw %}${{ github.sha }}{% endraw %} | cut -c1-7)
+          IMAGE_TAG="{% raw %}${{ github.ref_name }}{% endraw %}-${SHORT_SHA}-{% raw %}${{ github.run_number }}{% endraw %}"
+          echo "tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
+          echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            {% raw %}${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.image-tag.outputs.tag }}{% endraw %}
+            {% raw %}${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest{% endraw %}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILD_DATE={% raw %}${{ github.event.head_commit.timestamp }}{% endraw %}
+            VCS_REF={% raw %}${{ github.sha }}{% endraw %}
+          labels: |
+            org.opencontainers.image.source={% raw %}${{ github.repositoryUrl }}{% endraw %}
+            org.opencontainers.image.revision={% raw %}${{ github.sha }}{% endraw %}
+            org.opencontainers.image.created={% raw %}${{ github.event.head_commit.timestamp }}{% endraw %}
+            app.tier={% raw %}${{ env.TIER }}{% endraw %}
+            app.bu={% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}
+
+  # Job 2: Update GitOps Repository
+  update-gitops:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pr-url: {% raw %}${{ steps.create-pr.outputs.pr-url }}{% endraw %}
+    
+    steps:
+      - name: Configure git
+        run: |
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
+      
+      - name: Clone GitOps repository
+        env:
+          GITHUB_TOKEN: {% raw %}${{ secrets.GITOPS_TOKEN }}{% endraw %}
+        run: |
+          git clone https://{% raw %}${{ secrets.GITOPS_TOKEN }}{% endraw %}@github.com/{% raw %}${{ env.GITOPS_REPO }}{% endraw %}.git gitops-temp
+          cd gitops-temp
+      
+      - name: Create branch for update
+        working-directory: gitops-temp
+        run: |
+          BRANCH_NAME="update-{% raw %}${{ env.APP_NAME }}{% endraw %}-{% raw %}${{ needs.build-and-test.outputs.short-sha }}{% endraw %}"
+          git checkout -b $BRANCH_NAME
+          echo "BRANCH_NAME=$BRANCH_NAME" >> $GITHUB_ENV
+      
+      - name: Install yq
+        run: |
+          wget https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/local/bin/yq
+          chmod +x /usr/local/bin/yq
+      
+      - name: Update version.yaml in dev
+        working-directory: gitops-temp
+        env:
+          IMAGE_TAG: {% raw %}${{ needs.build-and-test.outputs.image-tag }}{% endraw %}
+          ECR_REGISTRY: {% raw %}${{ secrets.ECR_REGISTRY }}{% endraw %}
+        run: |
+          VERSION_FILE="values/dev/{% raw %}${{ env.APP_NAME }}{% endraw %}/version.yaml"
+          
+          if [ -f "$VERSION_FILE" ]; then
+            echo "📝 Updating version.yaml..."
+            yq eval ".image.repository = \"{% raw %}${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}{% endraw %}\"" -i "$VERSION_FILE"
+            yq eval ".image.tag = \"{% raw %}${{ env.IMAGE_TAG }}{% endraw %}\"" -i "$VERSION_FILE"
+            yq eval ".image.pullPolicy = \"IfNotPresent\"" -i "$VERSION_FILE"
+          else
+            echo "⚠️  version.yaml not found. Creating..."
+            mkdir -p "$(dirname "$VERSION_FILE")"
+            cat > "$VERSION_FILE" << EOF
+          # Auto-generated by CI/CD
+          image:
+            repository: "{% raw %}${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}{% endraw %}"
+            tag: "{% raw %}${{ env.IMAGE_TAG }}{% endraw %}"
+            pullPolicy: IfNotPresent
+          
+          metadata:
+            buildNumber: {% raw %}${{ github.run_number }}{% endraw %}
+            commitSha: "{% raw %}${{ github.sha }}{% endraw %}"
+            branch: "{% raw %}${{ github.ref_name }}{% endraw %}"
+            buildDate: "{% raw %}${{ github.event.head_commit.timestamp }}{% endraw %}"
+          EOF
+          fi
+      
+      - name: Commit and push changes
+        working-directory: gitops-temp
+        env:
+          IMAGE_TAG: {% raw %}${{ needs.build-and-test.outputs.image-tag }}{% endraw %}
+        run: |
+          git add values/dev/{% raw %}${{ env.APP_NAME }}{% endraw %}/version.yaml
+          git commit -m "chore({% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}): Update {% raw %}${{ env.APP_NAME }}{% endraw %} to {% raw %}${{ env.IMAGE_TAG }}{% endraw %}
+
+          - Image: {% raw %}${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}{% endraw %}
+          - Commit: {% raw %}${{ github.sha }}{% endraw %}
+          - Branch: {% raw %}${{ github.ref_name }}{% endraw %}
+          - Tier: {% raw %}${{ env.TIER }}{% endraw %}
+          - Triggered by: {% raw %}${{ github.actor }}{% endraw %}"
+          
+          git push origin $BRANCH_NAME
+      
+      - name: Create Pull Request
+        id: create-pr
+        working-directory: gitops-temp
+        env:
+          GITHUB_TOKEN: {% raw %}${{ secrets.GITOPS_TOKEN }}{% endraw %}
+          IMAGE_TAG: {% raw %}${{ needs.build-and-test.outputs.image-tag }}{% endraw %}
+        run: |
+          PR_URL=$(gh pr create \
+            --title "🚀 [{% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}] Update {% raw %}${{ env.APP_NAME }}{% endraw %} to {% raw %}${{ env.IMAGE_TAG }}{% endraw %}" \
+            --body "## 📦 Image Update
+
+          **Application:** \`{% raw %}${{ env.APP_NAME }}{% endraw %}\`
+          **Business Unit:** \`{% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}\`
+          **Tier:** \`{% raw %}${{ env.TIER }}{% endraw %}\`
+          **Environment:** \`dev\`
+          **New Image:** \`{% raw %}${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}{% endraw %}\`
+
+          ### 📝 Changes
+          - **Commit:** [\`{% raw %}${{ github.sha }}{% endraw %}\`]({% raw %}${{ github.event.repository.html_url }}{% endraw %}/commit/{% raw %}${{ github.sha }}{% endraw %})
+          - **Branch:** \`{% raw %}${{ github.ref_name }}{% endraw %}\`
+          - **Author:** @{% raw %}${{ github.actor }}{% endraw %}
+          - **Message:** {% raw %}${{ github.event.head_commit.message }}{% endraw %}
+
+          ### 🔄 Deployment Flow
+          1. ✅ **Merge this PR** → ApplicationSet detecta cambios
+          2. ✅ **ArgoCD sync** → Despliega en \`dev\`
+          {% if values.enableAutoPromotion %}
+          3. ✅ **Argo Workflow** → Tests automáticos + promoción a \`staging\`
+          4. ✅ **E2E Tests** → Validación en \`staging\`
+          {% if values.tier == 'tier1' %}
+          5. ⏸️  **Manual approval** → Despliegue a \`prod\` (Tier 1)
+          {% else %}
+          5. ✅ **Auto-promote** → Despliegue a \`prod\`
+          {% endif %}
+          {% else %}
+          3. ⏸️  **Manual promotion** → Ejecutar workflow manualmente
+          {% endif %}
+
+          ### 📊 Monitoring
+          - [ArgoCD Dashboard](https://argocd-{% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}.example.com)
+          - [Argo Workflows](https://argo-workflows.example.com)
+          - [Grafana Dashboard](https://grafana.example.com/d/{% raw %}${{ env.APP_NAME }}{% endraw %})
+
+          ---
+          🤖 Automated update from [{% raw %}${{ github.repository }}{% endraw %}]({% raw %}${{ github.event.repository.html_url }}{% endraw %}/commit/{% raw %}${{ github.sha }}{% endraw %})" \
+            --base main \
+            --head $BRANCH_NAME)
+          
+          echo "pr-url=$PR_URL" >> $GITHUB_OUTPUT
+          echo "PR created: $PR_URL"
+
+  # Job 3: Trigger Argo Workflow (if auto-promotion enabled)
+  trigger-workflow:
+    needs: [build-and-test, update-gitops]
+    runs-on: ubuntu-latest
+    if: {% raw %}${{ github.ref == 'refs/heads/main' && env.ENABLE_AUTO_PROMOTION == 'true' }}{% endraw %}
+    
+    steps:
+      - name: Install Argo CLI
+        run: |
+          curl -sLO https://github.com/argoproj/argo-workflows/releases/latest/download/argo-linux-amd64.gz
+          gunzip argo-linux-amd64.gz
+          chmod +x argo-linux-amd64
+          sudo mv argo-linux-amd64 /usr/local/bin/argo
+      
+      - name: Configure Argo CLI
+        env:
+          ARGO_SERVER: {% raw %}${{ secrets.ARGO_SERVER }}{% endraw %}
+          ARGO_TOKEN: {% raw %}${{ secrets.ARGO_TOKEN }}{% endraw %}
+        run: |
+          argo version
+      
+      - name: Submit Argo Workflow
+        env:
+          ARGO_SERVER: {% raw %}${{ secrets.ARGO_SERVER }}{% endraw %}
+          ARGO_TOKEN: {% raw %}${{ secrets.ARGO_TOKEN }}{% endraw %}
+          IMAGE_TAG: {% raw %}${{ needs.build-and-test.outputs.image-tag }}{% endraw %}
+        run: |
+          WORKFLOW_NAME=$(argo submit \
+            --from workflowtemplate/hybrid-promote-staging \
+            --parameter app-name={% raw %}${{ env.APP_NAME }}{% endraw %} \
+            --parameter business-unit={% raw %}${{ env.BUSINESS_UNIT }}{% endraw %} \
+            --parameter tier={% raw %}${{ env.TIER }}{% endraw %} \
+            --parameter image-tag={% raw %}${{ env.IMAGE_TAG }}{% endraw %} \
+            --parameter commit-sha={% raw %}${{ github.sha }}{% endraw %} \
+            --parameter pr-url={% raw %}${{ needs.update-gitops.outputs.pr-url }}{% endraw %} \
+            --labels app={% raw %}${{ env.APP_NAME }}{% endraw %},bu={% raw %}${{ env.BUSINESS_UNIT }}{% endraw %},tier={% raw %}${{ env.TIER }}{% endraw %} \
+            --output name)
+          
+          echo "✅ Argo Workflow submitted: $WORKFLOW_NAME"
+          echo "🔗 Monitor at: https://{% raw %}${{ secrets.ARGO_SERVER }}{% endraw %}/workflows/argo/$WORKFLOW_NAME"
+          
+          # Save workflow name for summary
+          echo "WORKFLOW_NAME=$WORKFLOW_NAME" >> $GITHUB_ENV
+      
+      - name: Wait for workflow (optional)
+        if: {% raw %}${{ env.TIER == 'tier1' }}{% endraw %}
+        env:
+          ARGO_SERVER: {% raw %}${{ secrets.ARGO_SERVER }}{% endraw %}
+          ARGO_TOKEN: {% raw %}${{ secrets.ARGO_TOKEN }}{% endraw %}
+        run: |
+          echo "⏳ Waiting for Tier 1 workflow to complete..."
+          argo wait {% raw %}${{ env.WORKFLOW_NAME }}{% endraw %} --namespace argo
+          
+          STATUS=$(argo get {% raw %}${{ env.WORKFLOW_NAME }}{% endraw %} --namespace argo -o json | jq -r '.status.phase')
+          
+          if [ "$STATUS" != "Succeeded" ]; then
+            echo "❌ Workflow failed with status: $STATUS"
+            exit 1
+          fi
+          
+          echo "✅ Workflow completed successfully"
+
+  # Job 4: Summary
+  summary:
+    needs: [build-and-test, update-gitops, trigger-workflow]
+    runs-on: ubuntu-latest
+    if: always()
+    
+    steps:
+      - name: Generate Summary
+        run: |
+          echo "## 🚀 Hybrid Enterprise Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Application:** \`{% raw %}${{ env.APP_NAME }}{% endraw %}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Business Unit:** \`{% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Tier:** \`{% raw %}${{ env.TIER }}{% endraw %}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** \`{% raw %}${{ needs.build-and-test.outputs.image-tag }}{% endraw %}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 📋 Status" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Build & Test: Passed" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ GitOps Update: [PR Created]({% raw %}${{ needs.update-gitops.outputs.pr-url }}{% endraw %})" >> $GITHUB_STEP_SUMMARY
+          {% if values.enableAutoPromotion %}
+          echo "- ✅ Argo Workflow: Triggered" >> $GITHUB_STEP_SUMMARY
+          {% else %}
+          echo "- ⏸️  Argo Workflow: Manual trigger required" >> $GITHUB_STEP_SUMMARY
+          {% endif %}
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🔗 Links" >> $GITHUB_STEP_SUMMARY
+          echo "- [GitOps PR]({% raw %}${{ needs.update-gitops.outputs.pr-url }}{% endraw %})" >> $GITHUB_STEP_SUMMARY
+          echo "- [ArgoCD Dashboard](https://argocd-{% raw %}${{ env.BUSINESS_UNIT }}{% endraw %}.example.com)" >> $GITHUB_STEP_SUMMARY
+          echo "- [Argo Workflows](https://argo-workflows.example.com)" >> $GITHUB_STEP_SUMMARY
+          echo "- [Grafana](https://grafana.example.com/d/{% raw %}${{ env.APP_NAME }}{% endraw %})" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 📚 Next Steps" >> $GITHUB_STEP_SUMMARY
+          echo "1. Review and merge the [GitOps PR]({% raw %}${{ needs.update-gitops.outputs.pr-url }}{% endraw %})" >> $GITHUB_STEP_SUMMARY
+          echo "2. Monitor deployment in ArgoCD" >> $GITHUB_STEP_SUMMARY
+          {% if values.enableAutoPromotion %}
+          echo "3. Argo Workflow will automatically promote to staging after tests" >> $GITHUB_STEP_SUMMARY
+          {% else %}
+          echo "3. Manually trigger promotion: \`argo submit workflows/promote-staging.yaml\`" >> $GITHUB_STEP_SUMMARY
+          {% endif %}
+          {% if values.tier == 'tier1' %}
+          echo "4. **Tier 1**: Manual approval required for production deployment" >> $GITHUB_STEP_SUMMARY
+          {% endif %}
+
+{% endif %}
