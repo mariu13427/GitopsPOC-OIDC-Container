@@ -1,0 +1,215 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: multi-repo-bu1-tier1
+  namespace: argocd
+  labels:
+    bu: bu1
+    tier: tier1
+    strategy: multi-repo
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    description: "Multi-repo strategy: Each app has its own config repo"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  
+  generators:
+    # Matrix: Apps (from GitHub) × Environments
+    - matrix:
+        generators:
+          # Generator 1: Discover config repos from GitHub organization
+          - scmProvider:
+              github:
+                # GitHub organization
+                organization: my-company
+                
+                # GitHub token for API access
+                tokenRef:
+                  secretName: github-token
+                  key: token
+                
+                # Only scan main branch
+                allBranches: false
+                cloneProtocol: https
+                
+                # Filters to find config repos
+                filters:
+                  # Only repos ending with -config
+                  - repositoryMatch: "^.*-config$"
+                  
+                  # Only main branch
+                  - branchMatch: "^main$"
+                  
+                  # Must have metadata.yaml file
+                  - pathExists: metadata.yaml
+                  
+                  # Only tier1 apps (read from metadata.yaml)
+                  - labelMatch: tier=tier1
+              
+              # Template for discovered repos
+              template:
+                metadata:
+                  labels:
+                    # Extract app name (remove -config suffix)
+                    app: '{{ regexReplaceAll "-config$" .repository "" }}'
+                    tier: '{{ index .labels "tier" }}'
+                    bu: '{{ index .labels "bu" }}'
+          
+          # Generator 2: Environment configurations
+          - list:
+              elements:
+                # Development
+                - env: dev
+                  cluster: https://dev-cluster.company.com
+                  namespace: bu1-dev
+                  project: bu1-dev
+                  syncPolicy: auto
+                  selfHeal: "true"
+                  prune: "true"
+                  
+                # Staging
+                - env: staging
+                  cluster: https://staging-cluster.company.com
+                  namespace: bu1-staging
+                  project: bu1-staging
+                  syncPolicy: auto
+                  selfHeal: "false"
+                  prune: "true"
+                  
+                # Production
+                - env: prod
+                  cluster: https://prod-cluster.company.com
+                  namespace: bu1-prod
+                  project: bu1-prod
+                  syncPolicy: manual  # Tier1 = manual sync in prod
+                  selfHeal: "false"
+                  prune: "false"  # Never auto-prune in prod
+  
+  # Template for each Application
+  template:
+    metadata:
+      # Name: app-name-environment
+      name: '{{ regexReplaceAll "-config$" .repository "" }}-{{ .env }}'
+      namespace: argocd
+      
+      labels:
+        app: '{{ regexReplaceAll "-config$" .repository "" }}'
+        environment: '{{ .env }}'
+        bu: '{{ index .labels "bu" }}'
+        tier: '{{ index .labels "tier" }}'
+        managed-by: applicationset
+        strategy: multi-repo
+      
+      annotations:
+        # Notifications
+        notifications.argoproj.io/subscribe.on-deployed.slack: bu1-deployments
+        notifications.argoproj.io/subscribe.on-health-degraded.slack: bu1-alerts
+        notifications.argoproj.io/subscribe.on-sync-failed.slack: bu1-alerts
+        
+        # Links to repos
+        source-repo: '{{ index .labels "source-repo" }}'
+        config-repo: '{{ .url }}'
+        
+        # Ownership (from metadata.yaml)
+        owner: '{{ index .labels "owner" }}'
+        team: '{{ index .labels "team" }}'
+        
+        # Documentation links
+        docs: 'https://docs.company.com/apps/{{ regexReplaceAll "-config$" .repository "" }}'
+        runbook: 'https://runbooks.company.com/{{ regexReplaceAll "-config$" .repository "" }}'
+        dashboard: 'https://grafana.company.com/d/{{ regexReplaceAll "-config$" .repository "" }}'
+    
+    spec:
+      # ArgoCD project
+      project: '{{ .project }}'
+      
+      # Multiple sources: Helm chart + Config repo
+      sources:
+        # Source 1: Base Helm Chart
+        - repoURL: https://github.com/my-company/eks_baseline_chart_Helm
+          targetRevision: v2.0.0  # Pinned version for tier1
+          path: .
+          helm:
+            releaseName: '{{ regexReplaceAll "-config$" .repository "" }}'
+            
+            # Load values from config repo
+            valueFiles:
+              # Common values (shared across all environments)
+              - $values/base/common.yaml
+              
+              # Environment-specific values
+              - $values/environments/{{ .env }}/version.yaml
+              - $values/environments/{{ .env }}/settings.yaml
+            
+            # Additional parameters (can override values from files)
+            parameters:
+              - name: environment
+                value: '{{ .env }}'
+              - name: tier
+                value: '{{ index .labels "tier" }}'
+              - name: bu
+                value: '{{ index .labels "bu" }}'
+        
+        # Source 2: App Configuration Repo
+        - repoURL: '{{ .url }}'  # URL from SCM provider generator
+          targetRevision: main
+          ref: values  # Reference name for valueFiles
+      
+      # Destination cluster and namespace
+      destination:
+        server: '{{ .cluster }}'
+        namespace: '{{ .namespace }}'
+      
+      # Sync policy
+      syncPolicy:
+        {{- if eq .syncPolicy "auto" }}
+        automated:
+          prune: {{ .prune }}
+          selfHeal: {{ .selfHeal }}
+        {{- end }}
+        
+        syncOptions:
+          - CreateNamespace=true
+          - PruneLast=true
+          - RespectIgnoreDifferences=true
+          - ApplyOutOfSyncOnly=true
+        
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
+      
+      # Ignore differences (for HPA, etc.)
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas  # Ignore HPA changes
+        
+        - group: ""
+          kind: Service
+          jsonPointers:
+            - /spec/clusterIP  # Ignore auto-assigned IPs
+      
+      # Revision history
+      revisionHistoryLimit: 10
+      
+      # Additional info
+      info:
+        - name: 'Tier'
+          value: 'Tier 1 - Critical'
+        - name: 'SLA'
+          value: '99.99%'
+        - name: 'Strategy'
+          value: 'Multi-Repo (Autonomous)'
+        - name: 'Config Repo'
+          value: '{{ .url }}'
+
+---
+# GitHub token secret (create this manually)
+# kubectl create secret generic github-token \
+#   --from-literal=token=ghp_xxxxxxxxxxxx \
+#   -n argocd

@@ -1,0 +1,263 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: hybrid-promote-to-staging
+  namespace: argo
+  annotations:
+    description: "Hybrid strategy: Promote from dev to staging with testing gates"
+spec:
+  serviceAccountName: argo-workflow-sa
+  entrypoint: promote-staging
+  
+  arguments:
+    parameters:
+      - name: app-name
+        value: "my-app"
+      - name: image-tag
+        value: "latest"
+  
+  templates:
+    # Main workflow
+    - name: promote-staging
+      steps:
+        # Wait for dev deployment
+        - - name: wait-dev
+            template: wait-for-deployment
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}-dev"
+                - name: namespace
+                  value: "dev"
+        
+        # Run smoke tests
+        - - name: smoke-tests
+            template: run-smoke-tests
+            arguments:
+              parameters:
+                - name: url
+                  value: "https://{{workflow.parameters.app-name}}-dev.example.com"
+        
+        # Copy files to staging
+        - - name: copy-files
+            template: git-copy-files
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: source-env
+                  value: "dev"
+                - name: target-env
+                  value: "staging"
+        
+        # Wait for staging deployment (ApplicationSet auto-syncs)
+        - - name: wait-staging
+            template: wait-for-deployment
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}-staging"
+                - name: namespace
+                  value: "staging"
+        
+        # Run E2E tests
+        - - name: e2e-tests
+            template: run-e2e-tests
+            arguments:
+              parameters:
+                - name: url
+                  value: "https://{{workflow.parameters.app-name}}-staging.example.com"
+        
+        # Notify success
+        - - name: notify-success
+            template: send-notification
+            arguments:
+              parameters:
+                - name: message
+                  value: "✅ {{workflow.parameters.app-name}}:{{workflow.parameters.image-tag}} promoted to staging"
+                - name: channel
+                  value: "#deployments"
+      
+      # Rollback on failure
+      onExit: rollback-on-failure
+    
+    # Wait for deployment
+    - name: wait-for-deployment
+      inputs:
+        parameters:
+          - name: app-name
+          - name: namespace
+      container:
+        image: bitnami/kubectl:latest
+        command: [sh, -c]
+        args:
+          - |
+            echo "Waiting for {{inputs.parameters.app-name}} in {{inputs.parameters.namespace}}..."
+            kubectl wait --for=condition=available \
+              --timeout=300s \
+              deployment/{{inputs.parameters.app-name}} \
+              -n {{inputs.parameters.namespace}}
+            echo "✅ Deployment ready"
+    
+    # Smoke tests
+    - name: run-smoke-tests
+      inputs:
+        parameters:
+          - name: url
+      container:
+        image: curlimages/curl:latest
+        command: [sh, -c]
+        args:
+          - |
+            echo "Running smoke tests..."
+            
+            # Health check
+            curl -f {{inputs.parameters.url}}/health || exit 1
+            
+            # API check
+            curl -f {{inputs.parameters.url}}/api/status || exit 1
+            
+            echo "✅ Smoke tests passed"
+    
+    # Copy files in Git
+    - name: git-copy-files
+      inputs:
+        parameters:
+          - name: app-name
+          - name: source-env
+          - name: target-env
+      container:
+        image: alpine/git:latest
+        command: [sh, -c]
+        args:
+          - |
+            # Clone repo
+            git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/bcocbo/gitops-apps /workspace
+            cd /workspace
+            
+            # Configure git
+            git config user.email "argo-workflows@example.com"
+            git config user.name "Argo Workflows"
+            
+            # Copy files
+            cp values/{{inputs.parameters.source-env}}/{{inputs.parameters.app-name}}/version.yaml \
+               values/{{inputs.parameters.target-env}}/{{inputs.parameters.app-name}}/
+            
+            cp values/{{inputs.parameters.source-env}}/{{inputs.parameters.app-name}}/settings.yaml \
+               values/{{inputs.parameters.target-env}}/{{inputs.parameters.app-name}}/
+            
+            # Commit and push
+            git add values/{{inputs.parameters.target-env}}/
+            git commit -m "Promote {{inputs.parameters.app-name}} to {{inputs.parameters.target-env}}"
+            git push origin main
+            
+            echo "✅ Files copied to {{inputs.parameters.target-env}}"
+        env:
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: username
+          - name: GIT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: password
+    
+    # E2E tests
+    - name: run-e2e-tests
+      inputs:
+        parameters:
+          - name: url
+      container:
+        image: mcr.microsoft.com/playwright:latest
+        command: [sh, -c]
+        args:
+          - |
+            echo "Running E2E tests..."
+            npm install
+            npx playwright test --config=playwright.config.js
+        env:
+          - name: BASE_URL
+            value: "{{inputs.parameters.url}}"
+    
+    # Send notification
+    - name: send-notification
+      inputs:
+        parameters:
+          - name: message
+          - name: channel
+      container:
+        image: curlimages/curl:latest
+        command: [sh, -c]
+        args:
+          - |
+            curl -X POST $SLACK_WEBHOOK \
+              -H 'Content-Type: application/json' \
+              -d '{
+                "channel": "{{inputs.parameters.channel}}",
+                "text": "{{inputs.parameters.message}}"
+              }'
+        env:
+          - name: SLACK_WEBHOOK
+            valueFrom:
+              secretKeyRef:
+                name: slack-webhook
+                key: url
+    
+    # Rollback on failure
+    - name: rollback-on-failure
+      steps:
+        - - name: check-status
+            template: check-workflow-status
+        
+        - - name: rollback
+            template: git-rollback
+            when: "{{steps.check-status.outputs.result}} == failed"
+            arguments:
+              parameters:
+                - name: app-name
+                  value: "{{workflow.parameters.app-name}}"
+                - name: target-env
+                  value: "staging"
+    
+    - name: check-workflow-status
+      script:
+        image: alpine:latest
+        command: [sh]
+        source: |
+          if [ "{{workflow.status}}" == "Failed" ] || [ "{{workflow.status}}" == "Error" ]; then
+            echo "failed"
+          else
+            echo "success"
+          fi
+    
+    - name: git-rollback
+      inputs:
+        parameters:
+          - name: app-name
+          - name: target-env
+      container:
+        image: alpine/git:latest
+        command: [sh, -c]
+        args:
+          - |
+            git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/bcocbo/gitops-apps /workspace
+            cd /workspace
+            
+            # Revert last commit
+            git revert HEAD --no-edit
+            git push origin main
+            
+            echo "🔄 Rolled back {{inputs.parameters.app-name}} in {{inputs.parameters.target-env}}"
+        env:
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: username
+          - name: GIT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: git-creds
+                key: password

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitOps Hybrid Enterprise - Dashboard Completo</title>
+    <link rel="stylesheet" href="dashboard-styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="container">
+            <div class="logo">
+                <h1>🚀 GitOps Hybrid Enterprise</h1>
+                <p>Estrategia completa para 3000 desarrolladores y 1000 aplicaciones</p>
+            </div>
+            <nav class="main-nav">
+                <button class="nav-btn active" data-section="overview">Overview</button>
+                <button class="nav-btn" data-section="strategies">Estrategias</button>
+                <button class="nav-btn" data-section="enterprise">Enterprise</button>
+                <button class="nav-btn" data-section="migration">Migración</button>
+                <button class="nav-btn" data-section="examples">Ejemplos</button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <div class="container">
+            <!-- Sidebar -->
+            <aside class="sidebar">
+                <div class="sidebar-section">
+                    <h3>📚 Documentación</h3>
+                    <ul class="doc-list" id="doc-list"></ul>
+                </div>
+                <div class="sidebar-section">
+                    <h3>📊 Métricas</h3>
+                    <div class="metrics">
+                        <div class="metric-card">
+                            <div class="metric-value">1000+</div>
+                            <div class="metric-label">Aplicaciones</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-value">3000</div>
+                            <div class="metric-label">Desarrolladores</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-value">20x</div>
+                            <div class="metric-label">Escalabilidad</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-value">52%</div>
+                            <div class="metric-label">Ahorro Costos</div>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Content Area -->
+            <div class="content-area">
+                <div id="content-display"></div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <p>GitOps Hybrid Enterprise Dashboard | Generado automáticamente</p>
+        </div>
+    </footer>
+
+    <script src="dashboard-script.js"></script>
+</body>
+</html>

@@ -1,0 +1,181 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: bu1-tier1-applications
+  namespace: argocd-bu1
+  labels:
+    bu: bu1
+    tier: tier1
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    description: "Critical applications for Business Unit 1"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  
+  generators:
+    # Matrix: Apps × Environments
+    - matrix:
+        generators:
+          # Generator 1: Discover tier1 apps from Git
+          - git:
+              repoURL: https://github.com/company/gitops-bu1
+              revision: HEAD
+              files:
+                - path: "values/prod/*/metadata.yaml"
+              # Only tier1 apps
+              template:
+                metadata:
+                  labels:
+                    tier: '{{ index .metadata "tier" }}'
+                spec:
+                  source:
+                    helm:
+                      parameters:
+                        - name: app.tier
+                          value: '{{ index .metadata "tier" }}'
+          
+          # Generator 2: Environment metadata
+          - list:
+              elements:
+                # Production
+                - env: prod
+                  cluster: https://prod-us-cluster.company.com
+                  namespace: bu1-prod
+                  project: bu1-prod
+                  syncPolicy: manual  # Tier1 = manual sync
+                  selfHeal: "false"
+                  replicas: 5
+                  resources: |
+                    requests:
+                      cpu: 1000m
+                      memory: 2Gi
+                    limits:
+                      cpu: 2000m
+                      memory: 4Gi
+                
+                # Staging
+                - env: staging
+                  cluster: https://staging-us-cluster.company.com
+                  namespace: bu1-staging
+                  project: bu1-staging
+                  syncPolicy: auto
+                  selfHeal: "true"
+                  replicas: 3
+                  resources: |
+                    requests:
+                      cpu: 500m
+                      memory: 1Gi
+                    limits:
+                      cpu: 1000m
+                      memory: 2Gi
+                
+                # Dev
+                - env: dev
+                  cluster: https://dev-us-cluster.company.com
+                  namespace: bu1-dev
+                  project: bu1-dev
+                  syncPolicy: auto
+                  selfHeal: "true"
+                  replicas: 1
+                  resources: |
+                    requests:
+                      cpu: 200m
+                      memory: 512Mi
+                    limits:
+                      cpu: 500m
+                      memory: 1Gi
+  
+  # Template for each Application
+  template:
+    metadata:
+      name: '{{ .path.basename }}-{{ .env }}'
+      namespace: argocd-bu1
+      labels:
+        app: '{{ .path.basename }}'
+        environment: '{{ .env }}'
+        bu: bu1
+        tier: tier1
+        managed-by: applicationset
+      annotations:
+        # Notifications
+        notifications.argoproj.io/subscribe.on-deployed.slack: bu1-deployments
+        notifications.argoproj.io/subscribe.on-health-degraded.slack: bu1-alerts
+        notifications.argoproj.io/subscribe.on-sync-failed.slack: bu1-alerts
+        
+        # Ownership
+        owner: '{{ index .metadata "owner" }}'
+        team: '{{ index .metadata "team" }}'
+        
+        # Links
+        docs: 'https://docs.company.com/apps/{{ .path.basename }}'
+        runbook: 'https://runbooks.company.com/{{ .path.basename }}'
+        dashboard: 'https://grafana.company.com/d/{{ .path.basename }}'
+    
+    spec:
+      project: '{{ .project }}'
+      
+      source:
+        repoURL: https://github.com/company/eks_baseline_chart_Helm
+        targetRevision: v2.0.0  # Pinned version for tier1
+        path: .
+        helm:
+          releaseName: '{{ .path.basename }}'
+          valueFiles:
+            # Load multiple value files
+            - https://raw.githubusercontent.com/company/gitops-bu1/main/base/common-tier1.yaml
+            - https://raw.githubusercontent.com/company/gitops-bu1/main/{{ .path }}/version.yaml
+            - https://raw.githubusercontent.com/company/gitops-bu1/main/{{ .path }}/replicas.yaml
+            - https://raw.githubusercontent.com/company/gitops-bu1/main/{{ .path }}/settings.yaml
+          
+          # Override parameters
+          parameters:
+            - name: replicaCount
+              value: '{{ .replicas }}'
+            - name: resources
+              value: '{{ .resources }}'
+            - name: tier
+              value: tier1
+            - name: bu
+              value: bu1
+      
+      destination:
+        server: '{{ .cluster }}'
+        namespace: '{{ .namespace }}'
+      
+      syncPolicy:
+        {{- if eq .syncPolicy "auto" }}
+        automated:
+          prune: true
+          selfHeal: {{ .selfHeal }}
+        {{- end }}
+        
+        syncOptions:
+          - CreateNamespace=true
+          - PruneLast=true
+          - RespectIgnoreDifferences=true
+        
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
+      
+      # Health assessment
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas  # Ignore HPA changes
+      
+      # Tier1 specific: stricter health checks
+      revisionHistoryLimit: 10
+      
+      info:
+        - name: 'Tier'
+          value: 'Tier 1 - Critical'
+        - name: 'SLA'
+          value: '99.99%'
+        - name: 'On-Call'
+          value: 'bu1-oncall@company.com'

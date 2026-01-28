@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitOps Hybrid Enterprise - Portal de Documentación</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+        }
+        
+        .container {
+            max-width: 1200px;
+            width: 100%;
+        }
+        
+        .hero {
+            text-align: center;
+            color: white;
+            margin-bottom: 3rem;
+        }
+        
+        .hero h1 {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+        
+        .hero p {
+            font-size: 1.25rem;
+            opacity: 0.95;
+        }
+        
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+        }
+        
+        .card {
+            background: white;
+            border-radius: 1rem;
+            padding: 2rem;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            transition: transform 0.3s, box-shadow 0.3s;
+            text-decoration: none;
+            color: inherit;
+            display: block;
+        }
+        
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 40px rgba(0,0,0,0.3);
+        }
+        
+        .card-icon {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+        }
+        
+        .card-title {
+            font-size: 1.5rem;
+            font-weight: bold;
+            margin-bottom: 0.5rem;
+            color: #2563eb;
+        }
+        
+        .card-description {
+            color: #64748b;
+            line-height: 1.6;
+            margin-bottom: 1rem;
+        }
+        
+        .card-features {
+            list-style: none;
+            margin-bottom: 1rem;
+        }
+        
+        .card-features li {
+            padding: 0.25rem 0;
+            color: #475569;
+            font-size: 0.9rem;
+        }
+        
+        .card-features li::before {
+            content: '✓ ';
+            color: #10b981;
+            font-weight: bold;
+        }
+        
+        .card-button {
+            display: inline-block;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            text-decoration: none;
+            font-weight: 500;
+            transition: opacity 0.3s;
+        }
+        
+        .card-button:hover {
+            opacity: 0.9;
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1rem;
+            margin-top: 3rem;
+        }
+        
+        .stat-card {
+            background: rgba(255,255,255,0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 0.75rem;
+            padding: 1.5rem;
+            text-align: center;
+            color: white;
+        }
+        
+        .stat-value {
+            font-size: 2.5rem;
+            font-weight: bold;
+            margin-bottom: 0.5rem;
+        }
+        
+        .stat-label {
+            font-size: 0.9rem;
+            opacity: 0.9;
+        }
+        
+        .footer {
+            text-align: center;
+            color: white;
+            margin-top: 3rem;
+            opacity: 0.8;
+        }
+        
+        @media (max-width: 768px) {
+            .hero h1 {
+                font-size: 2rem;
+            }
+            
+            .stats {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="hero">
+            <h1>🚀 GitOps Hybrid Enterprise</h1>
+            <p>Portal de Documentación Completa</p>
+            <p style="font-size: 1rem; margin-top: 0.5rem;">
+                Estrategia escalable para 3000 desarrolladores y 1000 aplicaciones
+            </p>
+        </div>
+        
+        <div class="cards">
+            <!-- Dashboard Completo -->
+            <div class="card">
+                <div class="card-icon">📊</div>
+                <div class="card-title">Dashboard Completo</div>
+                <div class="card-description">
+                    Todo en un solo archivo. Funciona offline sin servidor web.
+                </div>
+                <ul class="card-features">
+                    <li>18 documentos embebidos</li>
+                    <li>No requiere servidor</li>
+                    <li>Funciona offline</li>
+                    <li>Recomendado para empezar</li>
+                </ul>
+                <a href="dashboard-complete.html" class="card-button">
+                    Abrir Dashboard →
+                </a>
+            </div>
+            
+            <!-- Dashboard Dinámico -->
+            <div class="card">
+                <div class="card-icon">⚡</div>
+                <div class="card-title">Dashboard Dinámico</div>
+                <div class="card-description">
+                    Carga archivos en tiempo real. Requiere servidor web local.
+                </div>
+                <ul class="card-features">
+                    <li>Actualización automática</li>
+                    <li>Más flexible</li>
+                    <li>Requiere servidor web</li>
+                    <li>Para desarrollo</li>
+                </ul>
+                <a href="dashboard.html" class="card-button">
+                    Abrir Dashboard →
+                </a>
+            </div>
+            
+            <!-- Documentación Markdown -->
+            <div class="card">
+                <div class="card-icon">📚</div>
+                <div class="card-title">Documentación Markdown</div>
+                <div class="card-description">
+                    Archivos .md originales para lectura directa o edición.
+                </div>
+                <ul class="card-features">
+                    <li>Formato original</li>
+                    <li>Fácil de editar</li>
+                    <li>Compatible con Git</li>
+                    <li>Para contribuidores</li>
+                </ul>
+                <a href="PROMOTION-STRATEGIES.md" class="card-button">
+                    Ver Documentos →
+                </a>
+            </div>
+        </div>
+        
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value">18</div>
+                <div class="stat-label">Documentos</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">1000+</div>
+                <div class="stat-label">Aplicaciones</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">3000</div>
+                <div class="stat-label">Desarrolladores</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">52%</div>
+                <div class="stat-label">Ahorro Costos</div>
+            </div>
+        </div>
+        
+        <div class="footer">
+            <p>GitOps Hybrid Enterprise Documentation Portal</p>
+            <p style="font-size: 0.9rem; margin-top: 0.5rem;">
+                Generado automáticamente | Última actualización: Enero 2026
+            </p>
+        </div>
+    </div>
+</body>
+</html>

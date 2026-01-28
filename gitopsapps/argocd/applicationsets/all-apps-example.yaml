@@ -1,0 +1,93 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: all-applications
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Generador Matrix: combina apps × ambientes
+  generators:
+    - matrix:
+        generators:
+          # Generator 1: Descubre aplicaciones desde Git
+          - git:
+              repoURL: https://github.com/bcocbo/gitops-apps
+              revision: HEAD
+              directories:
+                - path: values/*/*
+          
+          # Generator 2: Metadata por ambiente
+          - list:
+              elements:
+                - env: dev
+                  project: dev
+                  syncPolicy: auto
+                  selfHeal: "true"
+                  namespace: dev
+                  cluster: https://kubernetes.default.svc
+                
+                - env: staging
+                  project: staging
+                  syncPolicy: auto
+                  selfHeal: "false"
+                  namespace: staging
+                  cluster: https://kubernetes.default.svc
+                
+                - env: prod
+                  project: prod
+                  syncPolicy: manual
+                  selfHeal: "false"
+                  namespace: prod
+                  cluster: https://kubernetes.default.svc
+  
+  # Plantilla para generar cada Application
+  template:
+    metadata:
+      name: '{{path[1]}}-{{env}}'  # app-name-environment
+      labels:
+        app: '{{path[1]}}'
+        environment: '{{env}}'
+        managed-by: applicationset
+      annotations:
+        notifications.argoproj.io/subscribe.on-sync-succeeded.slack: deployments
+    
+    spec:
+      project: '{{project}}'
+      
+      source:
+        repoURL: https://github.com/bcocbo/eks_baseline_chart_Helm
+        targetRevision: HEAD
+        path: .
+        helm:
+          valueFiles:
+            # Carga múltiples archivos de valores
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/base/common-values.yaml
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{path}}/version.yaml
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{path}}/replicas.yaml
+            - https://raw.githubusercontent.com/bcocbo/gitops-apps/main/{{path}}/settings.yaml
+      
+      destination:
+        server: '{{cluster}}'
+        namespace: '{{namespace}}'
+      
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: {{selfHeal}}
+        syncOptions:
+          - CreateNamespace=true
+          - PruneLast=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
+      
+      # Health checks personalizados
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
