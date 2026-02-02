@@ -1,0 +1,48 @@
+name: Validate Configuration
+
+on:
+  pull_request:
+    paths:
+      - 'environments/**/*.yaml'
+      - 'base/**/*.yaml'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      
+      # 1. Validación Sintáctica Básica
+      - name: YAML Lint
+        uses: ibiqlik/action-yamllint@v3
+        with:
+          config_data: |
+            extends: default
+            rules:
+              line-length: disable
+      
+      # 2. Validación de Esquema (Simulada con yq)
+      - name: Validate YAML Schema
+        run: |
+          # Verificar que todos los archivos yaml sean válidos
+          for file in environments/**/*.yaml; do
+            echo "Validating $file..."
+            yq eval $file > /dev/null
+          done
+      
+      # 3. Validación de Políticas (Governance)
+      - name: Governance Checks
+        run: |
+          # Ejemplo: No permitir 'latest' tag en prod
+          if grep -q "latest" environments/prod/version.yaml; then
+            echo "❌ ERROR: Usage of 'latest' tag is forbidden in production"
+            exit 1
+          fi
+          
+          # Ejemplo: Verificar que existe limits en prod
+          if ! grep -q "limits:" environments/prod/version.yaml; then
+            echo "❌ ERROR: Resource limits are mandatory in production"
+            exit 1
+          fi
+          
+          echo "✅ All governance checks passed"

@@ -1,0 +1,39 @@
+# environments/staging/settings.yaml
+# Promocionado desde Dev
+
+config:
+  environment: staging
+  logLevel: info
+  features:
+    newUI: true
+    betaFeatures: false
+  
+  database:
+    host: staging-db.company.internal
+    port: 5432
+    name: myapp_staging
+    maxConnections: 50
+  
+  cache:
+    enabled: true
+    ttl: 300
+    redis:
+      host: staging-redis.company.internal
+      port: 6379
+  
+  monitoring:
+    enabled: true
+    sampleRate: 1.0
+    tracing: true
+
+# Deployment configuration (Moved from version.yaml)
+deployment:
+  replicas: 2
+  
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2Gi

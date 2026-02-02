@@ -400,7 +400,37 @@ vim environments/dev/version.yaml
 
 ---
 
-## 📝 Changelog
+## � Promotion Strategy (New)
+
+We have implemented a **Trunk-Based Promotion** strategy using the files in `.github/workflows` and `scripts/`.
+
+### Automation Scripts
+
+- **`scripts/promote.sh`**:
+  - **Function**: Copies `version.yaml` or `settings.yaml` from Source Env -> Target Env.
+  - **Usage**: `./scripts/promote.sh [source] [target] [type]`
+  - **Logic**: 
+    - Validates paths.
+    - Copies content.
+    - Shows diff.
+    - Advises on PR creation for Production.
+
+### GitHub Workflows
+
+1. **Manual Promotion (`promote-dispatch.yaml`)**
+   - **Trigger**: Manual "Run Workflow" button.
+   - **Parameters**: `target_env` (staging/prod), `change_type` (version/settings).
+   - **Behavior**:
+     - **To Staging**: Direct commit/push to `main` (Fast-Track).
+     - **To Prod**: Creates a **Pull Request** for governance approval.
+
+2. **Validation (`validate.yaml`)**
+   - **Trigger**: On Pull Request to `environments/**`.
+   - **Behavior**: Runs `yamllint` and custom policy checks (e.g., no 'latest' tag in prod).
+
+---
+
+## �📝 Changelog
 
 ### v2.1.0 (2026-01-20)
 - Added Redis cache configuration

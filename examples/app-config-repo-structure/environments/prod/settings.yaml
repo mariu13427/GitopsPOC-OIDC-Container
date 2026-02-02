@@ -1,0 +1,44 @@
+# environments/prod/settings.yaml
+# Promocionado desde Staging (Requiere CR)
+
+config:
+  environment: prod
+  logLevel: info
+  features:
+    newUI: false
+    betaFeatures: false
+  
+  database:
+    host: prod-db.company.internal
+    port: 5432
+    name: myapp_prod
+    maxConnections: 200
+    # Secretos gestionados por External Secrets (No incluidos aquí)
+    passwordFrom:
+      secretKeyRef:
+        name: db-creds
+        key: password
+  
+  cache:
+    enabled: true
+    ttl: 3600
+    redis:
+      host: prod-redis.company.internal
+      port: 6379
+  
+  monitoring:
+    enabled: true
+    sampleRate: 0.1 # Sampling reducido en prod
+    tracing: false
+
+# Deployment configuration (Moved from version.yaml)
+deployment:
+  replicas: 4
+  
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi

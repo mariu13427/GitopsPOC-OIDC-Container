@@ -1,0 +1,7 @@
+# environments/staging/version.yaml
+# Promocionado desde Dev
+
+image:
+  repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/my-app
+  tag: "v1.2.2-xyz789"
+  pullPolicy: Always

@@ -1,0 +1,70 @@
+name: Manual Promotion (Fast-Track)
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Service Name'
+        required: true
+        default: 'service-a'
+      target_env:
+        description: 'Target Environment'
+        required: true
+        type: choice
+        options:
+        - staging
+        - prod
+      change_type:
+        description: 'Change Type'
+        required: true
+        type: choice
+        options:
+        - version
+        - settings
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Setup Promotion
+        run: |
+          chmod +x scripts/promote.sh
+          
+          # Determinar origen basado en destino
+          if [[ "${{ inputs.target_env }}" == "staging" ]]; then
+            SOURCE_ENV="dev"
+          elif [[ "${{ inputs.target_env }}" == "prod" ]]; then
+            SOURCE_ENV="staging"
+          fi
+          
+          echo "SOURCE_ENV=$SOURCE_ENV" >> $GITHUB_ENV
+
+      - name: Execute Promotion Script
+        run: |
+          ./scripts/promote.sh ${{ env.SOURCE_ENV }} ${{ inputs.target_env }} ${{ inputs.change_type }}
+
+      - name: Create Pull Request (If Prod)
+        if: inputs.target_env == 'prod'
+        uses: peter-evans/create-pull-request@v5
+        with:
+          title: "Promote ${{ inputs.service }} to ${{ inputs.target_env }}"
+          body: |
+            Promotion of ${{ inputs.change_type }} from ${{ env.SOURCE_ENV }} to ${{ inputs.target_env }}
+            
+            **Governance Gate:**
+            - [ ] Change Order Approved
+            - [ ] Security Scan Passed
+          branch: "promote/${{ inputs.service }}-${{ inputs.target_env }}"
+          base: main
+
+      - name: Auto-Commit (If Non-Prod/Fast-Track)
+        if: inputs.target_env != 'prod'
+        uses: stefanzweifel/git-auto-commit-action@v4
+        with:
+          commit_message: "chore(promote): ${{ inputs.service }} ${{ inputs.change_type }} to ${{ inputs.target_env }}"
