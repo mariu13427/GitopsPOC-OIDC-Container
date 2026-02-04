@@ -1,0 +1,101 @@
+name: Build and Push to ECR
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'Dockerfile'
+      - '.github/workflows/build-push-ecr.yaml'
+
+jobs:
+  build:
+    name: Build and Push Docker Image
+    runs-on: ubuntu-latest
+    outputs:
+      image-uri: ${{ steps.image.outputs.uri }}
+      image-tag: ${{ steps.image.outputs.tag }}
+    
+    permissions:
+      id-token: write  # Para OIDC de GitHub a AWS
+      contents: read
+
+    steps:
+      # 1. Checkout del código
+      - uses: actions/checkout@v3
+      
+      # 2. Obtener el SHA del commit (identificador único)
+      - name: Get commit SHA
+        id: commit
+        run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+      
+      # 3. Obtener credenciales de AWS usando OIDC (sin guardar secrets)
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          role-to-assume: arn:aws:iam::TOOLING-ACCOUNT:role/github-actions-role
+          aws-region: us-east-1
+      
+      # 4. Login a ECR (Un solo ECR para todos los ambientes)
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password --region us-east-1 | docker login \
+            --username AWS \
+            --password-stdin TOOLING-ACCOUNT.dkr.ecr.us-east-1.amazonaws.com
+      
+      # 5. Build de la imagen
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t payment-service:${{ steps.commit.outputs.sha }} \
+            -t payment-service:latest \
+            .
+      
+      # 6. Push a ECR con dos tags
+      - name: Push to ECR
+        id: image
+        run: |
+          REGISTRY="TOOLING-ACCOUNT.dkr.ecr.us-east-1.amazonaws.com"
+          REPO="$REGISTRY/payment-service"
+          
+          # Tag inmutable (SHA del commit) - USO RECOMENDADO
+          docker tag payment-service:${{ steps.commit.outputs.sha }} \
+            $REPO:${{ steps.commit.outputs.sha }}
+          docker push $REPO:${{ steps.commit.outputs.sha }}
+          
+          # Tag semántico (v1.2.3) - OPCIONAL, si se desea
+          docker tag payment-service:latest \
+            $REPO:v${{ github.run_number }}
+          docker push $REPO:v${{ github.run_number }}
+          
+          # Outputs para pasos posteriores
+          echo "uri=$REPO:${{ steps.commit.outputs.sha }}" >> $GITHUB_OUTPUT
+          echo "tag=${{ steps.commit.outputs.sha }}" >> $GITHUB_OUTPUT
+  
+  # PASO 2: Actualizar el repositorio de configuración (Trigger para ArgoCD)
+  update-config:
+    name: Update App Config Repository
+    needs: build
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout app-config repo
+        uses: actions/checkout@v3
+        with:
+          repository: my-company/payment-service-config
+          token: ${{ secrets.GH_TOKEN }}
+      
+      # Actualizar la imagen en version.yaml (DEV automáticamente)
+      - name: Update version.yaml with new image
+        run: |
+          sed -i "s|tag: .*|tag: \"${{ needs.build.outputs.image-tag }}\"|" \
+            environments/dev/version.yaml
+      
+      - name: Commit and push
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git add environments/dev/version.yaml
+          git commit -m "chore(ci): Update image to ${{ needs.build.outputs.image-tag }}"
+          git push
+        # Esto dispara el flujo de Promoción que creamos anteriormente

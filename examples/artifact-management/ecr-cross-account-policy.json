@@ -1,0 +1,23 @@
+# ECR Repository Policy (JSON)
+# Permite que cuentas de Dev y Prod hagan "pull" de imágenes
+
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowCrossAccountPull",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::DEV-ACCOUNT:root",
+          "arn:aws:iam::PROD-ACCOUNT:root"
+        ]
+      },
+      "Action": [
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage",
+        "ecr:BatchCheckLayerAvailability"
+      ]
+    }
+  ]
+}

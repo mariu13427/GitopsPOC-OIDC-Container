@@ -1,0 +1,72 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: payment-service-previews
+  namespace: argocd
+spec:
+  # 1. GENERATOR: Escucha Pull Requests abiertos en GitHub
+  generators:
+  - pullRequest:
+      github:
+        # El repo de CÓDIGO FUENTE (donde los devs abren PRs)
+        owner: my-company
+        repo: payment-service-source 
+        # Token o Secret para acceder a la API de GitHub
+        tokenRef:
+          secretName: github-token
+          key: token
+      requeueAfterSeconds: 60
+
+  # 2. TEMPLATE: Qué crear por cada PR
+  template:
+    metadata:
+      # Nombre único: payment-service-pr-123
+      name: 'payment-service-pr-{{number}}' 
+      labels:
+        env: preview
+    spec:
+      project: default
+      source:
+        # Usamos el repo de CONFIGURACIÓN (Helm Charts/Manifests)
+        repoURL: 'https://github.com/my-company/payment-service-config.git'
+        targetRevision: HEAD
+        path: charts/payment-service
+        
+        # Sobrescribimos valores dinámicamente
+        helm:
+          values: |
+            # 1. Usar la imagen construida para este PR (SHA del commit)
+            image:
+              tag: "{{head_sha}}" 
+            
+            # 2. Ingress único para probar: pr-123.dev.company.com
+            ingress:
+              hosts:
+                - host: "pr-{{number}}.dev.company.com"
+            
+            # 3. Recursos reducidos para ahorrar dinero
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+            
+            # 4. Base de Datos efímera (contenedor en lugar de RDS real)
+            # Esto evita esperar a Terraform y ahorra costos
+            postgresql:
+              enabled: true 
+              fullnameOverride: "db-pr-{{number}}"
+
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "preview-pr-{{number}}"
+      
+      # Auto-crear namespace y auto-borrar recursos al cerrar el PR
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
