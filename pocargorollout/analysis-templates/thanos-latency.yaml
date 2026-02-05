@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: thanos-latency
+  namespace: argo-rollouts
+  labels:
+    app.kubernetes.io/name: thanos-latency
+    app.kubernetes.io/part-of: argo-rollouts-poc
+  annotations:
+    description: "Analysis template using Thanos Querier for latency validation"
+spec:
+  args:
+  - name: service-name
+    description: "Name of the service to analyze"
+  - name: namespace
+    value: default
+    description: "Namespace of the service"
+  - name: latency-threshold
+    value: "500"
+    description: "Maximum acceptable latency in milliseconds"
+  metrics:
+  - name: p95-latency
+    provider:
+      prometheus:
+        address: http://thanos-querier.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket{job="{{args.service-name}}",namespace="{{args.namespace}}"}[2m])) by (le)
+          ) * 1000
+    successCondition: result[0] <= {{args.latency-threshold}}
+    failureCondition: result[0] > {{args.latency-threshold}} * 1.5
+    interval: 30s
+    count: 5
+    failureLimit: 3
+  - name: p99-latency
+    provider:
+      prometheus:
+        address: http://thanos-querier.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.99,
+            sum(rate(http_request_duration_seconds_bucket{job="{{args.service-name}}",namespace="{{args.namespace}}"}[2m])) by (le)
+          ) * 1000
+    successCondition: result[0] <= {{args.latency-threshold}} * 2
+    failureCondition: result[0] > {{args.latency-threshold}} * 3
+    interval: 30s
+    count: 5
+    failureLimit: 3

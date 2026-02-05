@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: prometheus-success-rate
+  namespace: argo-rollouts
+  labels:
+    app.kubernetes.io/name: prometheus-success-rate
+    app.kubernetes.io/part-of: argo-rollouts-poc
+  annotations:
+    description: "Analysis template using Prometheus for HTTP success rate validation"
+spec:
+  args:
+  - name: service-name
+    description: "Name of the service to analyze"
+  - name: namespace
+    value: default
+    description: "Namespace of the service"
+  metrics:
+  - name: success-rate
+    provider:
+      prometheus:
+        # Usar Prometheus del stack instalado
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}",code!~"5.."}[2m])) /
+          sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}"}[2m])) * 100
+    successCondition: result[0] >= 95
+    failureCondition: result[0] < 90
+    interval: 30s
+    count: 5
+    failureLimit: 3
+  - name: error-rate
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}",code=~"5.."}[2m])) /
+          sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}"}[2m])) * 100
+    successCondition: result[0] <= 5
+    failureCondition: result[0] > 10
+    interval: 30s
+    count: 5
+    failureLimit: 3

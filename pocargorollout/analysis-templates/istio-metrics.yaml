@@ -1,0 +1,54 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: istio-metrics
+  namespace: argo-rollouts
+  labels:
+    app.kubernetes.io/name: istio-metrics
+    app.kubernetes.io/part-of: argo-rollouts-poc
+  annotations:
+    description: "Analysis template using Istio metrics via Thanos for service mesh validation"
+spec:
+  args:
+  - name: service-name
+    description: "Name of the service to analyze"
+  - name: namespace
+    value: default
+    description: "Namespace of the service"
+  - name: destination-version
+    description: "Version label of the destination service (canary/stable)"
+  metrics:
+  - name: istio-success-rate
+    provider:
+      prometheus:
+        address: http://thanos-querier.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(istio_requests_total{destination_service_name="{{args.service-name}}",destination_service_namespace="{{args.namespace}}",destination_version="{{args.destination-version}}",response_code!~"5.."}[2m])) /
+          sum(rate(istio_requests_total{destination_service_name="{{args.service-name}}",destination_service_namespace="{{args.namespace}}",destination_version="{{args.destination-version}}"}[2m])) * 100
+    successCondition: result[0] >= 95
+    failureCondition: result[0] < 90
+    interval: 30s
+    count: 5
+    failureLimit: 3
+  - name: istio-p95-latency
+    provider:
+      prometheus:
+        address: http://thanos-querier.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.95,
+            sum(rate(istio_request_duration_milliseconds_bucket{destination_service_name="{{args.service-name}}",destination_service_namespace="{{args.namespace}}",destination_version="{{args.destination-version}}"}[2m])) by (le)
+          )
+    successCondition: result[0] <= 500
+    failureCondition: result[0] > 1000
+    interval: 30s
+    count: 5
+    failureLimit: 3
+  - name: istio-request-volume
+    provider:
+      prometheus:
+        address: http://thanos-querier.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(istio_requests_total{destination_service_name="{{args.service-name}}",destination_service_namespace="{{args.namespace}}",destination_version="{{args.destination-version}}"}[2m])) * 60
+    successCondition: result[0] >= 1
+    interval: 30s
+    count: 3

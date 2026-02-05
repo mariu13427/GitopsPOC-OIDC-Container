@@ -1,0 +1,103 @@
+# Ejemplo de Rollout usando Analysis Templates con Thanos
+# Este es un ejemplo de cómo configurar un rollout canary con análisis automatizado
+
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: demo-app-with-thanos-analysis
+  namespace: default
+spec:
+  replicas: 5
+  strategy:
+    canary:
+      # Pasos del rollout canary
+      steps:
+      - setWeight: 10
+      - pause: {duration: 30s}
+      
+      # Análisis después del 10% de tráfico
+      - analysis:
+          templates:
+          - templateName: thanos-success-rate
+            args:
+            - name: service-name
+              value: demo-app
+            - name: namespace
+              value: default
+          - templateName: thanos-latency
+            args:
+            - name: service-name
+              value: demo-app
+            - name: namespace
+              value: default
+            - name: latency-threshold
+              value: "300"
+      
+      - setWeight: 50
+      - pause: {duration: 60s}
+      
+      # Análisis más exhaustivo al 50%
+      - analysis:
+          templates:
+          - templateName: thanos-success-rate
+            args:
+            - name: service-name
+              value: demo-app
+            - name: namespace
+              value: default
+          - templateName: istio-metrics
+            args:
+            - name: service-name
+              value: demo-app
+            - name: namespace
+              value: default
+            - name: destination-version
+              value: canary
+      
+      - setWeight: 100
+      
+      # Configuración de tráfico con Istio
+      trafficRouting:
+        istio:
+          virtualService:
+            name: demo-app-vsvc
+            routes:
+            - primary
+          destinationRule:
+            name: demo-app-dest-rule
+            canarySubsetName: canary
+            stableSubsetName: stable
+      
+      # Análisis durante todo el rollout
+      analysis:
+        templates:
+        - templateName: thanos-success-rate
+          args:
+          - name: service-name
+            value: demo-app
+          - name: namespace
+            value: default
+        startingStep: 2
+        args:
+        - name: service-name
+          value: demo-app
+  
+  selector:
+    matchLabels:
+      app: demo-app
+  template:
+    metadata:
+      labels:
+        app: demo-app
+    spec:
+      containers:
+      - name: demo-app
+        image: nginx:1.20
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        # Configuración para métricas (se implementará en las siguientes tareas)
+        env:
+        - name: METRICS_ENABLED
+          value: "true"
