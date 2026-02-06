@@ -1,0 +1,173 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Experiment
+metadata:
+  name: ab-testing-demo
+  namespace: default
+  labels:
+    app: ab-testing-demo
+    type: experiment
+spec:
+  # Duración del experimento A/B
+  duration: 10m
+  
+  # Definir las dos variantes del experimento
+  templates:
+  # Variante A (Control) - Diseño clásico
+  - name: variant-a
+    replicas: 2
+    template:
+      metadata:
+        labels:
+          app: ab-testing-demo
+          variant: a
+          version: v1.0.0
+        annotations:
+          sidecar.istio.io/inject: "true"
+      spec:
+        containers:
+        - name: ab-testing-app
+          image: ab-testing-demo:v1.0.0
+          ports:
+          - name: http
+            containerPort: 8080
+          env:
+          - name: VARIANT
+            value: "a"
+          - name: VERSION
+            value: "v1.0.0"
+          - name: FEATURE_FLAG_NEW_UI
+            value: "false"
+          - name: ALGORITHM_VERSION
+            value: "v1"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  
+  # Variante B (Treatment) - Diseño mejorado
+  - name: variant-b
+    replicas: 2
+    template:
+      metadata:
+        labels:
+          app: ab-testing-demo
+          variant: b
+          version: v1.1.0
+        annotations:
+          sidecar.istio.io/inject: "true"
+      spec:
+        containers:
+        - name: ab-testing-app
+          image: ab-testing-demo:v1.1.0
+          ports:
+          - name: http
+            containerPort: 8080
+          env:
+          - name: VARIANT
+            value: "b"
+          - name: VERSION
+            value: "v1.1.0"
+          - name: FEATURE_FLAG_NEW_UI
+            value: "true"
+          - name: ALGORITHM_VERSION
+            value: "v2"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  
+  # Análisis comparativo entre variantes
+  analyses:
+  - name: ab-conversion-analysis
+    templateName: ab-conversion-analysis
+    args:
+    - name: variant-a-service
+      value: ab-testing-demo-variant-a
+    - name: variant-b-service
+      value: ab-testing-demo-variant-b
+    - name: namespace
+      value: default
+
+---
+# Services para las variantes del experimento
+apiVersion: v1
+kind: Service
+metadata:
+  name: ab-testing-demo-variant-a
+  labels:
+    app: ab-testing-demo
+    variant: a
+spec:
+  selector:
+    app: ab-testing-demo
+    variant: a
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  type: ClusterIP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ab-testing-demo-variant-b
+  labels:
+    app: ab-testing-demo
+    variant: b
+spec:
+  selector:
+    app: ab-testing-demo
+    variant: b
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  type: ClusterIP
+
+---
+# Service principal para enrutamiento A/B
+apiVersion: v1
+kind: Service
+metadata:
+  name: ab-testing-demo
+  labels:
+    app: ab-testing-demo
+spec:
+  selector:
+    app: ab-testing-demo
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  type: ClusterIP

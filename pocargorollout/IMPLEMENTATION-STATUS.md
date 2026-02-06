@@ -107,9 +107,37 @@ La estructura está preparada para las siguientes tareas:
 
 1. **Tarea 2**: Implementar aplicación demo canary en `demo-apps/canary-app/`
 2. **Tarea 3**: Implementar aplicación demo blue-green en `demo-apps/bluegreen-app/`
-3. **Tarea 5**: Crear plantillas de análisis en `analysis-templates/`
-4. **Tarea 6**: Configurar integración Istio en `istio-configs/`
-5. **Tarea 7**: Configurar integración GitOps en `gitops/`
+3. **A/B Testing App**: ✅ **COMPLETADA** - Aplicación demo para A/B Testing en `demo-apps/ab-testing-app/`
+4. **Tarea 5**: Crear plantillas de análisis en `analysis-templates/`
+5. **Tarea 6**: Configurar integración Istio en `istio-configs/`
+6. **Tarea 7**: Configurar integración GitOps en `gitops/`
+
+### Aplicación A/B Testing Incluida
+
+Se ha agregado una tercera aplicación demo específicamente para A/B Testing:
+
+**Características**:
+- **Experimento A/B**: Compara dos variantes de página de producto
+- **Variante A (Control)**: Diseño clásico con CTA básico
+- **Variante B (Treatment)**: Diseño mejorado con reviews, urgencia y trust signals
+- **Métricas de Negocio**: Conversión, engagement, revenue, latencia
+- **Análisis Automático**: Comparación estadística entre variantes
+- **Enrutamiento Istio**: División 50/50 del tráfico
+- **Duración**: 10 minutos de experimento por defecto
+
+**Archivos Creados**:
+- `demo-apps/ab-testing-app/app/app.py` - Aplicación Flask con lógica A/B
+- `demo-apps/ab-testing-app/k8s/experiment.yaml` - Experiment de Argo Rollouts
+- `demo-apps/ab-testing-app/k8s/analysis-templates.yaml` - Analysis Templates comparativos
+- `demo-apps/ab-testing-app/istio/` - Configuraciones VirtualService y DestinationRule
+- `demo-apps/ab-testing-app/deploy.sh` - Script de despliegue automatizado
+
+**Métricas Medidas**:
+- Conversion Rate (tasa de conversión)
+- Click-through Rate (CTR)
+- Time on Page (tiempo en página)
+- Revenue per Visitor (ingresos por visitante)
+- Error Rate y Latency (performance)
 
 ### Comandos de Instalación
 

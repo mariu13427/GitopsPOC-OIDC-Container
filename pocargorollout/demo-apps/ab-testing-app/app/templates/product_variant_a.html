@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}{{ product.name }} - Variant A{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-6">
+        <!-- Product Image -->
+        <div class="card">
+            <div class="card-body text-center">
+                <div style="height: 300px; background-color: #f8f9fa; display: flex; align-items: center; justify-content: center;">
+                    <i class="fas fa-image fa-5x text-muted"></i>
+                    <span class="ms-3 text-muted">Product Image</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-6">
+        <!-- Product Info - Variant A (Classic Design) -->
+        <h1>{{ product.name }}</h1>
+        <p class="text-muted">{{ product.description }}</p>
+        
+        <div class="my-4">
+            <h2 class="text-primary">${{ "%.2f"|format(product.price) }}</h2>
+        </div>
+        
+        <!-- Simple Add to Cart - Variant A -->
+        <div class="d-grid gap-2">
+            <button class="btn btn-primary btn-lg" onclick="addToCart('{{ product_id }}')">
+                {{ cta_text }}
+            </button>
+        </div>
+        
+        <!-- Basic Product Details -->
+        <div class="mt-4">
+            <h5>Product Details</h5>
+            <ul class="list-unstyled">
+                <li><strong>SKU:</strong> {{ product_id.upper() }}</li>
+                <li><strong>Availability:</strong> In Stock</li>
+                <li><strong>Shipping:</strong> Standard (5-7 days)</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<!-- Basic Product Description -->
+<div class="row mt-5">
+    <div class="col-12">
+        <h3>Description</h3>
+        <p>{{ product.description }}</p>
+        <p>This is the classic product page design (Variant A). It features a simple, straightforward layout focused on essential product information.</p>
+    </div>
+</div>
+
+<!-- Metrics Panel -->
+<div class="metrics-panel">
+    <h5>🔍 A/B Testing Info</h5>
+    <p><strong>Current Variant:</strong> A (Control)</p>
+    <p><strong>Design:</strong> Classic layout with standard call-to-action</p>
+    <p><strong>Features:</strong> Basic product information, simple add to cart</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function addToCart(productId) {
+        // Trackear click específico
+        trackClick('add-to-cart-variant-a', 'product');
+        
+        // Simular proceso de compra
+        const amount = {{ product.price }};
+        
+        fetch('/api/purchase', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                product_id: productId,
+                amount: amount,
+                variant: 'a'
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success') {
+                alert('✅ Purchase successful! (Variant A)');
+            } else {
+                alert('❌ Purchase failed. Please try again.');
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('❌ An error occurred. Please try again.');
+        });
+    }
+    
+    // Trackear página específica
+    window.addEventListener('load', function() {
+        trackClick('page-load', 'product-variant-a');
+    });
+</script>
+{% endblock %}

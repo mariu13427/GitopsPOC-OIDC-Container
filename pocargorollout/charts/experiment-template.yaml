@@ -1,0 +1,120 @@
+# Template para A/B Testing usando Experiments
+# Este archivo se incluiría en el chart transversal
+
+{{- if .Values.abTesting.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Experiment
+metadata:
+  name: {{ include "chart.fullname" . }}-ab-test
+  namespace: {{ .Values.namespace | default "default" }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+spec:
+  duration: {{ .Values.abTesting.duration | default "10m" }}
+  
+  # Definir las variantes A y B
+  templates:
+  # Variante A (Control)
+  - name: variant-a
+    replicas: {{ .Values.abTesting.variantA.replicas | default 2 }}
+    template:
+      metadata:
+        labels:
+          {{- include "chart.selectorLabels" . | nindent 10 }}
+          variant: "a"
+          version: "{{ .Values.abTesting.variantA.version }}"
+      spec:
+        containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.abTesting.variantA.version }}"
+          ports:
+          - name: http
+            containerPort: {{ .Values.service.targetPort | default 8080 }}
+          env:
+          {{- range .Values.abTesting.variantA.env }}
+          - name: {{ .name }}
+            value: {{ .value | quote }}
+          {{- end }}
+  
+  # Variante B (Treatment)
+  - name: variant-b
+    replicas: {{ .Values.abTesting.variantB.replicas | default 2 }}
+    template:
+      metadata:
+        labels:
+          {{- include "chart.selectorLabels" . | nindent 10 }}
+          variant: "b"
+          version: "{{ .Values.abTesting.variantB.version }}"
+      spec:
+        containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.abTesting.variantB.version }}"
+          ports:
+          - name: http
+            containerPort: {{ .Values.service.targetPort | default 8080 }}
+          env:
+          {{- range .Values.abTesting.variantB.env }}
+          - name: {{ .name }}
+            value: {{ .value | quote }}
+          {{- end }}
+  
+  # Análisis comparativo entre variantes
+  analyses:
+  - name: ab-analysis
+    templateName: ab-testing-analysis
+    args:
+    - name: service-name-a
+      value: "{{ include "chart.fullname" . }}-variant-a"
+    - name: service-name-b
+      value: "{{ include "chart.fullname" . }}-variant-b"
+    - name: namespace
+      value: "{{ .Values.namespace | default \"default\" }}"
+---
+# Analysis Template para A/B Testing
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: ab-testing-analysis
+  namespace: {{ .Values.namespace | default "default" }}
+spec:
+  args:
+  - name: service-name-a
+  - name: service-name-b
+  - name: namespace
+  metrics:
+  # Comparar tasa de conversión
+  - name: conversion-rate-a
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(conversions_total{job="{{args.service-name-a}}",namespace="{{args.namespace}}"}[5m])) /
+          sum(rate(http_requests_total{job="{{args.service-name-a}}",namespace="{{args.namespace}}"}[5m])) * 100
+    interval: 60s
+    count: 10
+  
+  - name: conversion-rate-b
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(conversions_total{job="{{args.service-name-b}}",namespace="{{args.namespace}}"}[5m])) /
+          sum(rate(http_requests_total{job="{{args.service-name-b}}",namespace="{{args.namespace}}"}[5m])) * 100
+    interval: 60s
+    count: 10
+  
+  # Comparar latencia promedio
+  - name: latency-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="{{args.service-name-b}}"}[5m])) by (le)) -
+            histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="{{args.service-name-a}}"}[5m])) by (le))
+          ) * 1000
+    # Variante B debe tener latencia similar o mejor (diferencia < 100ms)
+    successCondition: result[0] <= 100
+    interval: 60s
+    count: 10
+{{- end }}

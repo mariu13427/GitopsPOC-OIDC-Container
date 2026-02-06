@@ -1,0 +1,122 @@
+# Template para Chart Transversal - Rollout
+# Este archivo reemplazaría deployment.yaml en el chart base
+
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "chart.fullname" . }}
+  namespace: {{ .Values.namespace | default "default" }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  
+  # Estrategia configurable por values.yaml
+  strategy:
+    {{- if eq .Values.rollout.strategy "canary" }}
+    canary:
+      steps:
+      {{- range .Values.rollout.canary.steps }}
+      - setWeight: {{ .weight }}
+      {{- if .pause }}
+      - pause: 
+          {{- if .pause.duration }}
+          duration: {{ .pause.duration }}
+          {{- else }}
+          {}
+          {{- end }}
+      {{- end }}
+      {{- if .analysis }}
+      - analysis:
+          templates:
+          {{- range .analysis.templates }}
+          - templateName: {{ .name }}
+            {{- if .args }}
+            args:
+            {{- range .args }}
+            - name: {{ .name }}
+              value: {{ .value | quote }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+      {{- end }}
+      {{- end }}
+      
+      {{- if .Values.istio.enabled }}
+      trafficRouting:
+        istio:
+          virtualService:
+            name: {{ include "chart.fullname" . }}-vsvc
+            routes:
+            - primary
+          destinationRule:
+            name: {{ include "chart.fullname" . }}-dest-rule
+            canarySubsetName: canary
+            stableSubsetName: stable
+      {{- end }}
+      
+    {{- else if eq .Values.rollout.strategy "blueGreen" }}
+    blueGreen:
+      activeService: {{ include "chart.fullname" . }}-active
+      previewService: {{ include "chart.fullname" . }}-preview
+      {{- if .Values.rollout.blueGreen.prePromotionAnalysis }}
+      prePromotionAnalysis:
+        templates:
+        {{- range .Values.rollout.blueGreen.prePromotionAnalysis.templates }}
+        - templateName: {{ .name }}
+          {{- if .args }}
+          args:
+          {{- range .args }}
+          - name: {{ .name }}
+            value: {{ .value | quote }}
+          {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  
+  selector:
+    matchLabels:
+      {{- include "chart.selectorLabels" . | nindent 6 }}
+  
+  template:
+    metadata:
+      labels:
+        {{- include "chart.selectorLabels" . | nindent 8 }}
+        {{- if .Values.istio.enabled }}
+        version: "{{ .Values.image.tag | default .Chart.AppVersion }}"
+        {{- end }}
+    spec:
+      {{- if .Values.istio.enabled }}
+      # Inyección automática de sidecar Istio
+      annotations:
+        sidecar.istio.io/inject: "true"
+      {{- end }}
+      containers:
+      - name: {{ .Chart.Name }}
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        ports:
+        - name: http
+          containerPort: {{ .Values.service.targetPort | default 8080 }}
+          protocol: TCP
+        {{- if .Values.healthCheck.enabled }}
+        livenessProbe:
+          httpGet:
+            path: {{ .Values.healthCheck.liveness.path | default "/health" }}
+            port: http
+          initialDelaySeconds: {{ .Values.healthCheck.liveness.initialDelaySeconds | default 30 }}
+          periodSeconds: {{ .Values.healthCheck.liveness.periodSeconds | default 10 }}
+        readinessProbe:
+          httpGet:
+            path: {{ .Values.healthCheck.readiness.path | default "/ready" }}
+            port: http
+          initialDelaySeconds: {{ .Values.healthCheck.readiness.initialDelaySeconds | default 5 }}
+          periodSeconds: {{ .Values.healthCheck.readiness.periodSeconds | default 5 }}
+        {{- end }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        env:
+        {{- if .Values.env }}
+        {{- toYaml .Values.env | nindent 8 }}
+        {{- end }}

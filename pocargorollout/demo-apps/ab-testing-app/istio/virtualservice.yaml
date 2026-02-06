@@ -1,0 +1,164 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: ab-testing-demo-vs
+  namespace: default
+  labels:
+    app: ab-testing-demo
+spec:
+  hosts:
+  - ab-testing-demo
+  - ab-testing-demo.default.svc.cluster.local
+  http:
+  # Enrutamiento para A/B Testing - División 50/50
+  - match:
+    - headers:
+        x-variant:
+          exact: "a"
+    route:
+    - destination:
+        host: ab-testing-demo-variant-a
+        port:
+          number: 80
+      weight: 100
+  
+  - match:
+    - headers:
+        x-variant:
+          exact: "b"
+    route:
+    - destination:
+        host: ab-testing-demo-variant-b
+        port:
+          number: 80
+      weight: 100
+  
+  # Enrutamiento por defecto - División aleatoria 50/50
+  - route:
+    - destination:
+        host: ab-testing-demo-variant-a
+        port:
+          number: 80
+        subset: variant-a
+      weight: 50
+      headers:
+        response:
+          add:
+            x-variant: "a"
+            x-experiment: "ab-testing-demo"
+    - destination:
+        host: ab-testing-demo-variant-b
+        port:
+          number: 80
+        subset: variant-b
+      weight: 50
+      headers:
+        response:
+          add:
+            x-variant: "b"
+            x-experiment: "ab-testing-demo"
+    
+    # Configuración de timeout y retry
+    timeout: 30s
+    retries:
+      attempts: 3
+      perTryTimeout: 10s
+      retryOn: 5xx,reset,connect-failure,refused-stream
+    
+    # Fault injection para testing (opcional)
+    fault:
+      delay:
+        percentage:
+          value: 0.1  # 0.1% de requests con delay
+        fixedDelay: 2s
+      abort:
+        percentage:
+          value: 0.05  # 0.05% de requests con error
+        httpStatus: 500
+
+---
+# Gateway para acceso externo (opcional)
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: ab-testing-demo-gateway
+  namespace: default
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+  - port:
+      number: 80
+      name: http
+      protocol: HTTP
+    hosts:
+    - ab-testing-demo.local
+    - ab-testing.example.com
+
+---
+# VirtualService para acceso externo
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: ab-testing-demo-external-vs
+  namespace: default
+spec:
+  hosts:
+  - ab-testing-demo.local
+  - ab-testing.example.com
+  gateways:
+  - ab-testing-demo-gateway
+  http:
+  # Enrutamiento específico por header para testing manual
+  - match:
+    - headers:
+        x-force-variant:
+          exact: "a"
+    route:
+    - destination:
+        host: ab-testing-demo-variant-a
+        port:
+          number: 80
+      headers:
+        response:
+          add:
+            x-variant: "a"
+            x-forced: "true"
+  
+  - match:
+    - headers:
+        x-force-variant:
+          exact: "b"
+    route:
+    - destination:
+        host: ab-testing-demo-variant-b
+        port:
+          number: 80
+      headers:
+        response:
+          add:
+            x-variant: "b"
+            x-forced: "true"
+  
+  # Enrutamiento por defecto con división A/B
+  - route:
+    - destination:
+        host: ab-testing-demo-variant-a
+        port:
+          number: 80
+      weight: 50
+      headers:
+        response:
+          add:
+            x-variant: "a"
+            x-experiment: "ab-testing-demo"
+    - destination:
+        host: ab-testing-demo-variant-b
+        port:
+          number: 80
+      weight: 50
+      headers:
+        response:
+          add:
+            x-variant: "b"
+            x-experiment: "ab-testing-demo"

@@ -1,0 +1,62 @@
+# Configuración para A/B Testing en values.yaml
+
+# A/B Testing Configuration
+abTesting:
+  enabled: true
+  duration: "15m"  # Duración del experimento
+  
+  # Variante A (Control) - Versión actual
+  variantA:
+    version: "v1.0.0"
+    replicas: 3
+    env:
+    - name: FEATURE_FLAG_NEW_UI
+      value: "false"
+    - name: ALGORITHM_VERSION
+      value: "v1"
+    - name: VARIANT
+      value: "control"
+  
+  # Variante B (Treatment) - Nueva versión
+  variantB:
+    version: "v1.1.0"
+    replicas: 3
+    env:
+    - name: FEATURE_FLAG_NEW_UI
+      value: "true"
+    - name: ALGORITHM_VERSION
+      value: "v2"
+    - name: VARIANT
+      value: "treatment"
+  
+  # División de tráfico para A/B Testing
+  trafficSplit:
+    variantA: 50  # 50% tráfico a variante A
+    variantB: 50  # 50% tráfico a variante B
+  
+  # Métricas de éxito para el experimento
+  successCriteria:
+    # Variante B debe tener al menos 5% más conversiones
+    conversionRateImprovement: 5
+    # Latencia no debe empeorar más de 100ms
+    maxLatencyIncrease: 100
+    # Tasa de error no debe superar 1%
+    maxErrorRate: 1
+
+# Configuración de Istio para A/B Testing
+istio:
+  enabled: true
+  abTesting:
+    enabled: true
+    # Enrutamiento basado en headers para A/B Testing
+    headerRouting:
+      enabled: true
+      header: "x-variant"
+      values:
+        a: "variant-a"
+        b: "variant-b"
+    # Enrutamiento aleatorio 50/50
+    weightRouting:
+      enabled: true
+      variantA: 50
+      variantB: 50

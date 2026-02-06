@@ -1,0 +1,106 @@
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: ab-testing-demo-dr
+  namespace: default
+  labels:
+    app: ab-testing-demo
+spec:
+  host: ab-testing-demo
+  trafficPolicy:
+    # Configuración de load balancing
+    loadBalancer:
+      simple: LEAST_CONN
+    
+    # Configuración de circuit breaker
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 50
+        http2MaxRequests: 100
+        maxRequestsPerConnection: 10
+        maxRetries: 3
+        consecutiveGatewayErrors: 5
+        interval: 30s
+        baseEjectionTime: 30s
+    
+    # Configuración de outlier detection
+    outlierDetection:
+      consecutiveGatewayErrors: 3
+      consecutive5xxErrors: 3
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+      minHealthPercent: 30
+  
+  # Subsets para las variantes A/B
+  subsets:
+  - name: variant-a
+    labels:
+      variant: a
+    trafficPolicy:
+      # Configuración específica para variante A
+      connectionPool:
+        tcp:
+          maxConnections: 50
+        http:
+          http1MaxPendingRequests: 25
+          maxRequestsPerConnection: 5
+  
+  - name: variant-b
+    labels:
+      variant: b
+    trafficPolicy:
+      # Configuración específica para variante B
+      connectionPool:
+        tcp:
+          maxConnections: 50
+        http:
+          http1MaxPendingRequests: 25
+          maxRequestsPerConnection: 5
+
+---
+# DestinationRule para servicios individuales de variantes
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: ab-testing-demo-variant-a-dr
+  namespace: default
+spec:
+  host: ab-testing-demo-variant-a
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+    connectionPool:
+      tcp:
+        maxConnections: 50
+      http:
+        http1MaxPendingRequests: 25
+        maxRequestsPerConnection: 5
+    outlierDetection:
+      consecutiveGatewayErrors: 3
+      interval: 30s
+      baseEjectionTime: 30s
+
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: ab-testing-demo-variant-b-dr
+  namespace: default
+spec:
+  host: ab-testing-demo-variant-b
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+    connectionPool:
+      tcp:
+        maxConnections: 50
+      http:
+        http1MaxPendingRequests: 25
+        maxRequestsPerConnection: 5
+    outlierDetection:
+      consecutiveGatewayErrors: 3
+      interval: 30s
+      baseEjectionTime: 30s

@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+
+{% block title %}{{ product.name }} - Variant B{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-6">
+        <!-- Product Image with Gallery - Variant B Enhancement -->
+        <div class="card product-card">
+            <div class="card-body text-center">
+                <div style="height: 300px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; border-radius: 8px;">
+                    <i class="fas fa-image fa-5x text-white"></i>
+                    <span class="ms-3 text-white">Enhanced Product Image</span>
+                </div>
+                <!-- Image thumbnails - Variant B feature -->
+                <div class="mt-3">
+                    <div class="btn-group" role="group">
+                        <button type="button" class="btn btn-outline-secondary btn-sm">View 1</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm">View 2</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm">View 3</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-6">
+        <!-- Enhanced Product Info - Variant B -->
+        <div class="d-flex justify-content-between align-items-start">
+            <h1>{{ product.name }}</h1>
+            <span class="badge bg-success">⭐ Best Seller</span>
+        </div>
+        
+        <p class="text-muted">{{ product.description }}</p>
+        
+        <!-- Enhanced Pricing with Urgency - Variant B -->
+        <div class="my-4">
+            <div class="d-flex align-items-center">
+                <h2 class="text-success me-3">${{ "%.2f"|format(product.price) }}</h2>
+                <span class="badge bg-danger">🔥 Limited Time</span>
+            </div>
+            <small class="text-muted">Free shipping on orders over $50</small>
+        </div>
+        
+        <!-- Enhanced CTA with Multiple Options - Variant B -->
+        <div class="d-grid gap-2">
+            <button class="btn btn-primary btn-lg" onclick="buyNow('{{ product_id }}')">
+                {{ cta_text }}
+            </button>
+            <button class="btn btn-outline-secondary" onclick="addToWishlist('{{ product_id }}')">
+                💝 Add to Wishlist
+            </button>
+        </div>
+        
+        <!-- Trust Signals - Variant B Enhancement -->
+        <div class="mt-3">
+            <div class="row text-center">
+                <div class="col-4">
+                    <small class="text-muted">🚚<br>Free Shipping</small>
+                </div>
+                <div class="col-4">
+                    <small class="text-muted">↩️<br>30-Day Returns</small>
+                </div>
+                <div class="col-4">
+                    <small class="text-muted">🛡️<br>2-Year Warranty</small>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Enhanced Product Details -->
+        <div class="mt-4">
+            <h5>Product Details</h5>
+            <ul class="list-unstyled">
+                <li><strong>SKU:</strong> {{ product_id.upper() }}</li>
+                <li><strong>Availability:</strong> <span class="text-success">✅ In Stock (5 left)</span></li>
+                <li><strong>Shipping:</strong> <span class="text-primary">🚀 Express (1-2 days)</span></li>
+                <li><strong>Rating:</strong> ⭐⭐⭐⭐⭐ (4.8/5)</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+{% if show_reviews %}
+<!-- Customer Reviews - Variant B Feature -->
+<div class="row mt-5">
+    <div class="col-12">
+        <h3>Customer Reviews</h3>
+        <div class="row">
+            <div class="col-md-4">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <strong>John D.</strong>
+                            <span>⭐⭐⭐⭐⭐</span>
+                        </div>
+                        <p class="mt-2">"Excellent product! Exactly as described."</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <strong>Sarah M.</strong>
+                            <span>⭐⭐⭐⭐⭐</span>
+                        </div>
+                        <p class="mt-2">"Fast shipping and great quality!"</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <strong>Mike R.</strong>
+                            <span>⭐⭐⭐⭐⭐</span>
+                        </div>
+                        <p class="mt-2">"Highly recommend this product!"</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if show_recommendations %}
+<!-- Product Recommendations - Variant B Feature -->
+<div class="row mt-5">
+    <div class="col-12">
+        <h3>You Might Also Like</h3>
+        <div class="row">
+            {% for rec_id, rec_product in products.items() %}
+            {% if rec_id != product_id %}
+            <div class="col-md-4">
+                <div class="card product-card mb-3">
+                    <div class="card-body text-center">
+                        <h6>{{ rec_product.name }}</h6>
+                        <p class="text-success">${{ "%.2f"|format(rec_product.price) }}</p>
+                        <button class="btn btn-sm btn-outline-primary" onclick="viewProduct('{{ rec_id }}')">
+                            View Product
+                        </button>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Enhanced Metrics Panel -->
+<div class="metrics-panel">
+    <h5>🚀 A/B Testing Info</h5>
+    <p><strong>Current Variant:</strong> B (Treatment)</p>
+    <p><strong>Design:</strong> Enhanced layout with social proof and urgency</p>
+    <p><strong>Features:</strong> Reviews, recommendations, trust signals, enhanced CTA</p>
+    <p><strong>Algorithm:</strong> {{ algorithm_version }}</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function buyNow(productId) {
+        // Trackear click específico de variante B
+        trackClick('buy-now-variant-b', 'product');
+        
+        // Simular proceso de compra mejorado
+        const amount = {{ product.price }};
+        
+        // Mostrar loading state
+        const button = event.target;
+        const originalText = button.textContent;
+        button.textContent = 'Processing...';
+        button.disabled = true;
+        
+        fetch('/api/purchase', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                product_id: productId,
+                amount: amount,
+                variant: 'b',
+                enhanced_flow: true
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success') {
+                // Variante B tiene mejor UX de éxito
+                showSuccessModal('🎉 Order Confirmed!', 'Your order has been placed successfully. You will receive a confirmation email shortly.');
+            } else {
+                alert('❌ Purchase failed. Please try again.');
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('❌ An error occurred. Please try again.');
+        })
+        .finally(() => {
+            button.textContent = originalText;
+            button.disabled = false;
+        });
+    }
+    
+    function addToWishlist(productId) {
+        trackClick('add-to-wishlist', 'product');
+        alert('💝 Added to wishlist! (Variant B feature)');
+    }
+    
+    function viewProduct(productId) {
+        trackClick('view-recommendation', 'product');
+        window.location.href = `/product/${productId}`;
+    }
+    
+    function showSuccessModal(title, message) {
+        // Crear modal de éxito (mejor UX en variante B)
+        const modal = document.createElement('div');
+        modal.innerHTML = `
+            <div class="modal fade" id="successModal" tabindex="-1">
+                <div class="modal-dialog">
+                    <div class="modal-content">
+                        <div class="modal-header bg-success text-white">
+                            <h5 class="modal-title">${title}</h5>
+                        </div>
+                        <div class="modal-body">
+                            <p>${message}</p>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-success" data-bs-dismiss="modal">Continue Shopping</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        
+        const bootstrapModal = new bootstrap.Modal(document.getElementById('successModal'));
+        bootstrapModal.show();
+        
+        // Limpiar modal después de cerrar
+        document.getElementById('successModal').addEventListener('hidden.bs.modal', function() {
+            document.body.removeChild(modal);
+        });
+    }
+    
+    // Trackear interacciones específicas de variante B
+    window.addEventListener('load', function() {
+        trackClick('page-load', 'product-variant-b');
+        
+        // Trackear scroll en reviews (engagement)
+        const reviewsSection = document.querySelector('h3');
+        if (reviewsSection) {
+            const observer = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        trackClick('reviews-viewed', 'product');
+                    }
+                });
+            });
+            observer.observe(reviewsSection);
+        }
+    });
+</script>
+{% endblock %}

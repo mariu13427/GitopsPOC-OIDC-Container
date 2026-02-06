@@ -1,0 +1,167 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: ab-conversion-analysis
+  namespace: default
+  labels:
+    app: ab-testing-demo
+    type: analysis-template
+spec:
+  args:
+  - name: variant-a-service
+    description: "Service name for variant A"
+  - name: variant-b-service
+    description: "Service name for variant B"
+  - name: namespace
+    value: default
+    description: "Namespace where services are running"
+  
+  metrics:
+  # Métrica 1: Comparar tasa de conversión entre variantes
+  - name: conversion-rate-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            sum(rate(conversions_total{job="{{args.variant-b-service}}",namespace="{{args.namespace}}"}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-b-service}}",namespace="{{args.namespace}}"}[5m]))
+          ) - (
+            sum(rate(conversions_total{job="{{args.variant-a-service}}",namespace="{{args.namespace}}"}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-a-service}}",namespace="{{args.namespace}}"}[5m]))
+          )
+    # Variante B debe tener al menos 5% más conversiones que A
+    successCondition: result[0] >= 0.05
+    failureCondition: result[0] < -0.02
+    interval: 60s
+    count: 8
+    failureLimit: 3
+  
+  # Métrica 2: Comparar latencia P95 entre variantes
+  - name: latency-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="{{args.variant-b-service}}"}[5m])) by (le)) -
+            histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="{{args.variant-a-service}}"}[5m])) by (le))
+          ) * 1000
+    # Variante B no debe tener más de 100ms de latencia adicional
+    successCondition: result[0] <= 100
+    failureCondition: result[0] > 200
+    interval: 60s
+    count: 8
+    failureLimit: 3
+  
+  # Métrica 3: Comparar tasa de error entre variantes
+  - name: error-rate-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            sum(rate(http_requests_total{job="{{args.variant-b-service}}",code=~"5.."}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-b-service}}"}[5m]))
+          ) - (
+            sum(rate(http_requests_total{job="{{args.variant-a-service}}",code=~"5.."}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-a-service}}"}[5m]))
+          )
+    # Variante B no debe tener más errores que A
+    successCondition: result[0] <= 0.01
+    failureCondition: result[0] > 0.05
+    interval: 60s
+    count: 8
+    failureLimit: 3
+  
+  # Métrica 4: Engagement - Tiempo en página
+  - name: engagement-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            histogram_quantile(0.50, sum(rate(time_on_page_seconds_bucket{job="{{args.variant-b-service}}"}[5m])) by (le)) -
+            histogram_quantile(0.50, sum(rate(time_on_page_seconds_bucket{job="{{args.variant-a-service}}"}[5m])) by (le))
+          )
+    # Variante B debe tener mayor engagement (más tiempo en página)
+    successCondition: result[0] >= 5
+    interval: 60s
+    count: 8
+  
+  # Métrica 5: Revenue per visitor
+  - name: revenue-comparison
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          (
+            sum(rate(revenue_total{job="{{args.variant-b-service}}"}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-b-service}}"}[5m]))
+          ) - (
+            sum(rate(revenue_total{job="{{args.variant-a-service}}"}[5m])) /
+            sum(rate(http_requests_total{job="{{args.variant-a-service}}"}[5m]))
+          )
+    # Variante B debe generar más revenue por visitante
+    successCondition: result[0] >= 0.1
+    interval: 60s
+    count: 8
+
+---
+# Analysis Template para métricas individuales de cada variante
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: ab-individual-metrics
+  namespace: default
+  labels:
+    app: ab-testing-demo
+    type: analysis-template
+spec:
+  args:
+  - name: service-name
+    description: "Service name to analyze"
+  - name: variant
+    description: "Variant identifier (a or b)"
+  - name: namespace
+    value: default
+  
+  metrics:
+  # Tasa de conversión absoluta
+  - name: conversion-rate
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(conversions_total{job="{{args.service-name}}",namespace="{{args.namespace}}"}[5m])) /
+          sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}"}[5m])) * 100
+    successCondition: result[0] >= 5  # Al menos 5% de conversión
+    interval: 60s
+    count: 5
+  
+  # Tasa de error absoluta
+  - name: error-rate
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_requests_total{job="{{args.service-name}}",code=~"5.."}[5m])) /
+          sum(rate(http_requests_total{job="{{args.service-name}}"}[5m])) * 100
+    successCondition: result[0] <= 5  # Máximo 5% de errores
+    failureCondition: result[0] > 10
+    interval: 60s
+    count: 5
+  
+  # Latencia P95
+  - name: p95-latency
+    provider:
+      prometheus:
+        address: http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket{job="{{args.service-name}}"}[5m])) by (le)
+          ) * 1000
+    successCondition: result[0] <= 500  # Máximo 500ms P95
+    failureCondition: result[0] > 1000
+    interval: 60s
+    count: 5

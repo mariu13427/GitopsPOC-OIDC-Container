@@ -1,0 +1,96 @@
+# Values.yaml para Chart Transversal con Argo Rollouts
+# Este archivo extiende el values.yaml existente
+
+# Configuración de Rollout
+rollout:
+  # Estrategia: "canary" o "blueGreen"
+  strategy: "canary"
+  
+  # Configuración Canary
+  canary:
+    steps:
+    - weight: 10
+    - pause:
+        duration: "30s"
+    - analysis:
+        templates:
+        - name: "success-rate-analysis"
+          args:
+          - name: "service-name"
+            value: "{{ .Values.nameOverride | default .Chart.Name }}"
+          - name: "namespace"
+            value: "{{ .Values.namespace | default \"default\" }}"
+    - weight: 50
+    - pause:
+        duration: "60s"
+    - analysis:
+        templates:
+        - name: "success-rate-analysis"
+          args:
+          - name: "service-name"
+            value: "{{ .Values.nameOverride | default .Chart.Name }}"
+    - weight: 100
+  
+  # Configuración Blue-Green
+  blueGreen:
+    prePromotionAnalysis:
+      templates:
+      - name: "success-rate-analysis"
+        args:
+        - name: "service-name"
+          value: "{{ .Values.nameOverride | default .Chart.Name }}"
+
+# Configuración de Istio
+istio:
+  enabled: true
+  gateway:
+    enabled: true
+    name: "default-gateway"
+  virtualService:
+    enabled: true
+    hosts:
+    - "{{ .Values.nameOverride | default .Chart.Name }}.example.com"
+  destinationRule:
+    enabled: true
+
+# Configuración de Analysis Templates
+analysisTemplates:
+  enabled: true
+  templates:
+  - name: "success-rate-analysis"
+    metrics:
+    - name: "success-rate"
+      provider: "prometheus"
+      query: |
+        sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}",code!~"5.."}[2m])) /
+        sum(rate(http_requests_total{job="{{args.service-name}}",namespace="{{args.namespace}}"}[2m])) * 100
+      successCondition: "result[0] >= 95"
+      failureCondition: "result[0] < 90"
+      interval: "30s"
+      count: 5
+
+# Configuración de A/B Testing
+abTesting:
+  enabled: false
+  # Configuración específica para A/B Testing (ver más abajo)
+
+# Configuración existente del chart base
+replicaCount: 3
+image:
+  repository: nginx
+  tag: "1.20"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+healthCheck:
+  enabled: true
+  liveness:
+    path: "/health"
+    initialDelaySeconds: 30
+  readiness:
+    path: "/ready"
+    initialDelaySeconds: 5
