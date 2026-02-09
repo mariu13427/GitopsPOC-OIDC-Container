@@ -1,0 +1,66 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-latency
+  namespace: canary-demo
+spec:
+  args:
+  - name: service-name
+    value: canary-demo
+  - name: namespace
+    value: canary-demo
+  
+  metrics:
+  - name: p95-latency
+    interval: 30s
+    count: 5
+    successCondition: result[0] <= 0.5
+    failureCondition: result[0] > 1.0
+    failureLimit: 3
+    provider:
+      prometheus:
+        address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket{
+              job="{{args.service-name}}",
+              namespace="{{args.namespace}}"
+            }[2m])) by (le)
+          )
+  
+  - name: p99-latency
+    interval: 30s
+    count: 5
+    successCondition: result[0] <= 1.0
+    failureCondition: result[0] > 2.0
+    failureLimit: 3
+    provider:
+      prometheus:
+        address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: |
+          histogram_quantile(0.99,
+            sum(rate(http_request_duration_seconds_bucket{
+              job="{{args.service-name}}",
+              namespace="{{args.namespace}}"
+            }[2m])) by (le)
+          )
+  
+  - name: avg-latency
+    interval: 30s
+    count: 5
+    successCondition: result[0] <= 0.3
+    failureCondition: result[0] > 0.5
+    failureLimit: 3
+    provider:
+      prometheus:
+        address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_request_duration_seconds_sum{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}"
+          }[2m]))
+          /
+          sum(rate(http_request_duration_seconds_count{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}"
+          }[2m]))

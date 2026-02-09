@@ -1,0 +1,56 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-success-rate
+  namespace: canary-demo
+spec:
+  args:
+  - name: service-name
+    value: canary-demo
+  - name: namespace
+    value: canary-demo
+  
+  metrics:
+  - name: success-rate
+    interval: 30s
+    count: 5
+    successCondition: result[0] >= 95
+    failureCondition: result[0] < 90
+    failureLimit: 3
+    provider:
+      prometheus:
+        address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_requests_total{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}",
+            status!~"5.."
+          }[2m])) 
+          / 
+          sum(rate(http_requests_total{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}"
+          }[2m])) 
+          * 100
+  
+  - name: error-rate
+    interval: 30s
+    count: 5
+    successCondition: result[0] <= 5
+    failureCondition: result[0] > 10
+    failureLimit: 3
+    provider:
+      prometheus:
+        address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(http_requests_total{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}",
+            status=~"5.."
+          }[2m])) 
+          / 
+          sum(rate(http_requests_total{
+            job="{{args.service-name}}",
+            namespace="{{args.namespace}}"
+          }[2m])) 
+          * 100

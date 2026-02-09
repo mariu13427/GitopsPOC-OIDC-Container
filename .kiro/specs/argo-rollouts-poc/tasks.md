@@ -12,8 +12,8 @@ Este plan de implementación convierte el diseño de la POC de Argo Rollouts en 
   - Configurar permisos RBAC necesarios para el controlador
   - _Requisitos: 4.1, 4.2_
 
-- [ ] 2. Implementar aplicación demo canary
-  - [ ] 2.1 Crear aplicación demo básica con métricas
+- [x] 2. Implementar aplicación demo canary
+  - [x] 2.1 Crear aplicación demo básica con métricas
     - Desarrollar servicio HTTP simple en Python/Flask con endpoints de salud y métricas
     - Incluir capacidades de inyección de falla configurable para pruebas
     - Crear Dockerfile y manifiestos Kubernetes base
@@ -23,7 +23,7 @@ Este plan de implementación convierte el diseño de la POC de Argo Rollouts en 
     - **Propiedad 1: Precisión de Distribución de Tráfico**
     - **Valida: Requisitos 1.1, 2.2, 7.2**
   
-  - [ ] 2.3 Implementar configuración de rollout canary
+  - [x] 2.3 Implementar configuración de rollout canary
     - Crear recurso Rollout con estrategia canary y pasos de progresión
     - Configurar integración con Istio VirtualService para división de tráfico
     - Definir umbrales y tiempos de pausa para cada paso
