@@ -146,6 +146,29 @@ The canary deployment follows these steps:
 - Show Prometheus metrics-based analysis
 - Practice manual approval workflows
 
+## Streamlit Dashboard
+
+A visual dashboard is available to monitor rollout progress in real-time!
+
+```bash
+# Quick start
+cd dashboard
+pip install -r requirements.txt
+streamlit run app.py
+
+# Open http://localhost:8501
+```
+
+See [dashboard/QUICKSTART.md](dashboard/QUICKSTART.md) for detailed instructions.
+
+**Dashboard Features:**
+- Real-time rollout status and progress
+- Interactive traffic distribution visualization
+- Live metrics from Prometheus
+- Step-by-step timeline
+- Analysis run results
+- Pod status monitoring
+
 ## Deploying with Argo Rollouts
 
 ### Prerequisites

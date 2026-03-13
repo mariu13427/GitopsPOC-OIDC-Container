@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "drawio": {
+      "command": "npx",
+      "args": ["-y", "@jgraph/drawio-mcp"],
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
