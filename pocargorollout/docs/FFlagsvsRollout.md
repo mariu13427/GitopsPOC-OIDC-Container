@@ -394,3 +394,453 @@ spec:
           value: "https://unleash-internal.company.com/api"
 ```
 
+
+
+---
+
+## Riesgos de Cada Enfoque
+
+### Riesgos de Feature Flags (Unleash)
+
+#### 1. Deuda Técnica Acumulada
+
+```
+RIESGO: Flags que nunca se eliminan del código
+SEVERIDAD: Alta
+IMPACTO: Código espagueti, complejidad creciente, bugs difíciles de reproducir
+
+Ejemplo de código con deuda técnica:
+```
+
+```python
+# ❌ Código con múltiples flags acumuladas (deuda técnica)
+def procesar_pago(user, monto):
+    if unleash.is_enabled("nuevo_motor_pagos"):
+        if unleash.is_enabled("validacion_fraude_v2"):
+            if unleash.is_enabled("limite_dinamico"):
+                # ¿Qué combinación de flags está activa?
+                # ¿Cómo se testea esto?
+                return nuevo_motor_con_fraude_v2_limite_dinamico(user, monto)
+            else:
+                return nuevo_motor_con_fraude_v2(user, monto)
+        else:
+            return nuevo_motor_pagos(user, monto)
+    else:
+        if unleash.is_enabled("validacion_fraude_v2"):
+            return motor_actual_con_fraude_v2(user, monto)
+        else:
+            return motor_actual(user, monto)
+```
+
+```
+MITIGACIÓN:
+- Política de lifecycle: Flag debe eliminarse máximo 30 días después de 100% rollout
+- Alertas automáticas para flags > 60 días activas
+- Code reviews que rechacen PRs con flags sin fecha de expiración
+- Dashboard de "flags zombies" en Unleash
+```
+
+#### 2. Complejidad de Testing
+
+```
+RIESGO: Explosión combinatoria de escenarios de test
+SEVERIDAD: Media-Alta
+IMPACTO: Tests incompletos, bugs en combinaciones no testeadas
+
+Con 5 feature flags binarias = 2^5 = 32 combinaciones posibles
+Con 10 feature flags = 1024 combinaciones
+
+MITIGACIÓN:
+- Limitar flags activas simultáneamente por servicio (máx 5)
+- Testing de combinaciones críticas documentadas
+- Feature flags con scope limitado (no flags globales)
+- Ambientes de test con configuración de flags específica
+```
+
+#### 3. Dependencia del Servidor Unleash
+
+```
+RIESGO: Si Unleash no está disponible, ¿qué comportamiento tiene la app?
+SEVERIDAD: Alta
+IMPACTO: Comportamiento impredecible, posible degradación de servicio
+
+MITIGACIÓN:
+```
+
+```python
+# ✅ Implementación resiliente con fallback
+from unleash_client import UnleashClient
+from unleash_client.errors import UnleashError
+
+unleash = UnleashClient(
+    url="https://unleash-internal.company.com/api",
+    app_name="app-pagos",
+    # Cache local para resiliencia
+    cache_directory="/tmp/unleash-cache",
+    # Refresh cada 15 segundos
+    refresh_interval=15,
+    # Métricas cada 60 segundos
+    metrics_interval=60
+)
+
+def is_feature_enabled(flag_name, context, default=False):
+    """Wrapper resiliente para feature flags"""
+    try:
+        return unleash.is_enabled(flag_name, context=context)
+    except UnleashError as e:
+        # Log del error
+        logger.warning(f"Unleash unavailable, using default for {flag_name}: {e}")
+        # Usar valor por defecto (generalmente False = comportamiento seguro)
+        return default
+```
+
+```
+MITIGACIÓN ADICIONAL:
+- Unleash en alta disponibilidad (múltiples réplicas)
+- Cache local en cada pod (SDK lo soporta)
+- Fallback a valores por defecto seguros
+- Circuit breaker para llamadas a Unleash
+- Monitoreo de disponibilidad de Unleash
+```
+
+#### 4. Overhead de Performance
+
+```
+RIESGO: Evaluación de flags en cada request agrega latencia
+SEVERIDAD: Baja-Media
+IMPACTO: Latencia adicional, especialmente con muchas flags
+
+MITIGACIÓN:
+- SDK con cache local (no llama a servidor en cada evaluación)
+- Evaluación lazy (solo evaluar flags que se necesitan)
+- Precarga de flags al inicio del pod
+- Monitoreo de latencia de evaluación de flags
+```
+
+#### 5. Inconsistencia entre Servicios
+
+```
+RIESGO: Flag activada en servicio A pero no en servicio B que depende de ella
+SEVERIDAD: Media
+IMPACTO: Comportamiento inconsistente, errores en flujos distribuidos
+
+MITIGACIÓN:
+- Naming convention clara (servicio-feature-version)
+- Documentación de dependencias entre flags
+- Flags compartidas con ownership claro
+- Testing de integración con flags específicas
+```
+
+---
+
+### Riesgos de Argo Rollouts
+
+#### 1. Ceguera a Bugs Funcionales
+
+```
+RIESGO: Métricas técnicas OK pero funcionalidad rota
+SEVERIDAD: Alta
+IMPACTO: Bug funcional llega a 100% de usuarios
+
+Ejemplo:
+- Nueva versión tiene bug en cálculo de intereses
+- Latencia OK, error rate OK, CPU OK
+- Argo Rollouts promueve a 100%
+- Bug afecta a todos los usuarios
+
+MITIGACIÓN:
+- Métricas de negocio en Analysis Templates (no solo técnicas)
+- Smoke tests funcionales como parte del análisis
+- Combinación con Feature Flags para rollout funcional gradual
+- Alertas de negocio independientes del rollout
+```
+
+```yaml
+# ✅ Analysis Template con métricas de negocio
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: business-metrics
+spec:
+  metrics:
+  - name: conversion-rate
+    provider:
+      prometheus:
+        address: http://prometheus:9090
+        query: |
+          sum(rate(transactions_completed_total{version="{{args.canary-hash}}"}[5m])) /
+          sum(rate(transactions_started_total{version="{{args.canary-hash}}"}[5m]))
+    successCondition: result[0] >= 0.85  # Conversión >= 85%
+  - name: error-rate-business
+    provider:
+      prometheus:
+        address: http://prometheus:9090
+        query: |
+          sum(rate(business_errors_total{version="{{args.canary-hash}}"}[5m])) /
+          sum(rate(requests_total{version="{{args.canary-hash}}"}[5m]))
+    successCondition: result[0] <= 0.01  # Errores de negocio <= 1%
+```
+
+#### 2. Sin Segmentación de Usuarios
+
+```
+RIESGO: No se puede dirigir canary a usuarios específicos
+SEVERIDAD: Media
+IMPACTO: No se puede validar con usuarios beta, o excluir usuarios críticos
+
+MITIGACIÓN:
+- Usar Istio con header-based routing para usuarios específicos
+- Combinar con Feature Flags para segmentación fina
+- Ambientes de preview para usuarios beta
+```
+
+```yaml
+# Workaround: Header-based routing en Istio
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+spec:
+  http:
+  # Usuarios beta siempre van a canary
+  - match:
+    - headers:
+        x-user-segment:
+          exact: "beta-tester"
+    route:
+    - destination:
+        host: my-service
+        subset: canary
+  # Resto sigue el peso normal
+  - route:
+    - destination:
+        host: my-service
+        subset: stable
+      weight: 90
+    - destination:
+        host: my-service
+        subset: canary
+      weight: 10
+```
+
+#### 3. Overhead de Recursos
+
+```
+RIESGO: Durante canary, se ejecutan dos versiones simultáneamente
+SEVERIDAD: Media
+IMPACTO: Costo adicional de infraestructura, complejidad operacional
+
+Ejemplo:
+- Stable: 10 pods
+- Canary: 2 pods (para 10% tráfico)
+- Total durante rollout: 12 pods (20% más recursos)
+
+MITIGACIÓN:
+- Planificar capacidad considerando rollouts
+- Usar HPA para escalar dinámicamente
+- Rollouts en horarios de bajo tráfico
+- Límites de tiempo para rollouts (no dejar canary indefinidamente)
+```
+
+#### 4. Complejidad de Troubleshooting
+
+```
+RIESGO: Difícil determinar qué versión causó un problema
+SEVERIDAD: Media
+IMPACTO: Mayor tiempo de resolución de incidentes
+
+MITIGACIÓN:
+- Labels claros en pods (version, rollout-hash)
+- Dashboards separados por versión
+- Logs con versión incluida
+- Tracing distribuido con versión como tag
+```
+
+```yaml
+# ✅ Labels para observabilidad
+spec:
+  template:
+    metadata:
+      labels:
+        app: my-service
+        version: "{{.Values.image.tag}}"
+        rollout-hash: "{{.PodTemplateHash}}"
+```
+
+#### 5. Rollback Incompleto
+
+```
+RIESGO: Rollback revierte pods pero no datos/estado
+SEVERIDAD: Alta
+IMPACTO: Datos corruptos o inconsistentes después de rollback
+
+Ejemplo:
+- v2.0 cambia schema de base de datos
+- Rollback a v1.0
+- v1.0 no puede leer datos escritos por v2.0
+
+MITIGACIÓN:
+- Migraciones de DB separadas del deploy de app
+- Backward compatibility obligatoria (v1 debe leer datos de v2)
+- Feature flags para cambios de schema
+- Rollback de datos como proceso separado
+```
+
+#### 6. Dependencia de Istio
+
+```
+RIESGO: Si Istio falla, traffic splitting no funciona
+SEVERIDAD: Alta
+IMPACTO: Todo el tráfico puede ir a una sola versión
+
+MITIGACIÓN:
+- Istio en alta disponibilidad
+- Monitoreo de health de Istio
+- Fallback a replica-based splitting si Istio falla
+- Testing regular de failover de Istio
+```
+
+---
+
+## Recomendación para la Plataforma
+
+### Estrategia de Dos Capas
+
+La recomendación es implementar una **estrategia de dos capas** que aproveche las fortalezas de cada herramienta:
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                 ESTRATEGIA DE DOS CAPAS                          │
+│                                                                  │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │           CAPA 1: INFRAESTRUCTURA                        │    │
+│  │                  (Argo Rollouts)                         │    │
+│  │                                                          │    │
+│  │  Responsabilidad:                                        │    │
+│  │  - Validar estabilidad TÉCNICA de nuevas versiones      │    │
+│  │  - Rollback automático por métricas de infraestructura  │    │
+│  │  - Despliegue progresivo del binario                    │    │
+│  │                                                          │    │
+│  │  Métricas:                                               │    │
+│  │  - Error rate HTTP (5xx)                                │    │
+│  │  - Latencia (p95, p99)                                  │    │
+│  │  - CPU/Memory usage                                      │    │
+│  │  - Pod restarts                                          │    │
+│  │                                                          │    │
+│  │  Ownership: Platform Engineering / SRE                   │    │
+│  └─────────────────────────────────────────────────────────┘    │
+│                              │                                   │
+│                              ▼                                   │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │           CAPA 2: FUNCIONALIDAD                          │    │
+│  │              (Feature Flags - Unleash)                   │    │
+│  │                                                          │    │
+│  │  Responsabilidad:                                        │    │
+│  │  - Controlar activación de FEATURES de negocio          │    │
+│  │  - Segmentación por usuario/segmento/región             │    │
+│  │  - A/B testing de producto                              │    │
+│  │  - Kill switches para emergencias                        │    │
+│  │                                                          │    │
+│  │  Métricas:                                               │    │
+│  │  - Conversión por variante                              │    │
+│  │  - Engagement de usuarios                                │    │
+│  │  - Errores de negocio                                   │    │
+│  │  - Revenue por feature                                   │    │
+│  │                                                          │    │
+│  │  Ownership: Equipos de Desarrollo / Producto            │    │
+│  └─────────────────────────────────────────────────────────┘    │
+│                                                                  │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Flujo Recomendado para Nuevas Features
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│                    FLUJO DE RELEASE RECOMENDADO                   │
+└──────────────────────────────────────────────────────────────────┘
+
+1. DESARROLLO
+   └─→ Developer implementa feature detrás de Feature Flag
+       └─→ Flag desactivada por defecto
+       └─→ Código en main branch
+
+2. BUILD
+   └─→ CI/CD construye imagen v3.6.0
+       └─→ Imagen incluye código de feature (pero flag OFF)
+
+3. DEPLOY (Argo Rollouts)
+   └─→ Canary deployment de v3.6.0
+       └─→ 10% tráfico → validar métricas técnicas
+       └─→ Analysis OK → 50% tráfico
+       └─→ Analysis OK → 100% tráfico
+       └─→ v3.6.0 es ahora stable
+   
+   ⚠️  En este punto:
+       - 100% de pods ejecutan v3.6.0
+       - Feature flag sigue DESACTIVADA
+       - Usuarios NO ven la nueva feature
+
+4. ACTIVACIÓN (Feature Flags - Unleash)
+   └─→ Producto activa flag gradualmente
+       └─→ 5% usuarios Premium en Antioquia
+       └─→ Validar métricas de negocio
+       └─→ 20% usuarios Premium nacional
+       └─→ 50% todos los usuarios
+       └─→ 100% todos los usuarios
+
+5. CLEANUP
+   └─→ Feature flag eliminada del código
+       └─→ PR para remover condicional
+       └─→ Nueva versión v3.7.0 sin flag
+```
+
+### Matriz de Decisión: ¿Qué Herramienta Usar?
+
+| Escenario | Argo Rollouts | Feature Flags | Ambos |
+|-----------|:-------------:|:-------------:|:-----:|
+| Nueva versión con múltiples cambios | ✅ | ❌ | ✅ |
+| Nueva feature de negocio | ❌ | ✅ | ✅ |
+| Migración de runtime/framework | ✅ | ❌ | ❌ |
+| A/B testing de producto | ❌ | ✅ | ❌ |
+| Cambio de configuración de infra | ✅ | ❌ | ❌ |
+| Kill switch de emergencia | ❌ | ✅ | ❌ |
+| Rollout a segmento específico | ❌ | ✅ | ❌ |
+| Validación de performance | ✅ | ❌ | ❌ |
+| Trunk-based development | ❌ | ✅ | ❌ |
+| Release de feature compleja | ❌ | ❌ | ✅ |
+
+### Beneficios de la Estrategia Combinada
+
+| Beneficio | Descripción |
+|-----------|-------------|
+| **Doble capa de protección** | Problemas técnicos detectados por Argo Rollouts, problemas funcionales controlados por Feature Flags |
+| **Separación de responsabilidades** | Platform Engineering gestiona infraestructura, Desarrollo/Producto gestiona features |
+| **Flexibilidad máxima** | Despliegue técnico independiente de activación funcional |
+| **Rollback granular** | Rollback técnico (Argo) o funcional (Flag) según el problema |
+| **Métricas completas** | Métricas técnicas + métricas de negocio |
+| **Menor riesgo** | Validación en dos etapas reduce probabilidad de impacto a usuarios |
+
+---
+
+## Conclusión
+
+Feature Flags (Unleash) y Argo Rollouts son herramientas **complementarias** que operan en capas diferentes:
+
+- **Argo Rollouts** valida que el **binario** es técnicamente estable
+- **Feature Flags** controla qué **funcionalidad** ven los usuarios
+
+La recomendación para la plataforma es adoptar ambas herramientas en una **estrategia de dos capas**, donde:
+
+1. Argo Rollouts gestiona el despliegue progresivo de versiones con rollback automático basado en métricas técnicas
+2. Feature Flags (Unleash fork) gestiona la activación gradual de funcionalidades con segmentación de usuarios
+
+Esta combinación proporciona el máximo nivel de control y seguridad para releases en producción, minimizando el riesgo tanto técnico como funcional.
+
+---
+
+## Referencias
+
+- [Argo Rollouts Documentation](https://argoproj.github.io/argo-rollouts/)
+- [Unleash Documentation](https://docs.getunleash.io/)
+- [Istio Traffic Management](https://istio.io/latest/docs/concepts/traffic-management/)
+- [Progressive Delivery](https://www.weave.works/blog/progressive-delivery)
+- [POC Documentation](./POC-DOCUMENTATION.md)
