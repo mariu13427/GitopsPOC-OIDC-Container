@@ -2087,7 +2087,347 @@ Grafana Dashboard debe mostrar:
 
 ---
 
+## Comparativa: Mecanismos de Traffic Splitting – Solo Réplicas vs Solo Istio vs Argo Rollouts + Istio
 
+### Despliegue Progresivo con Porcentajes Estáticos (Sin Service Mesh)
+
+Cuando Argo Rollouts opera **sin** un service mesh como Istio, el traffic splitting se logra mediante el **escalado proporcional de réplicas de pods**. El Service de Kubernetes distribuye tráfico por round-robin entre todos los pods disponibles.
+
+**Mecanismo**:
+```
+Configuración: 10 replicas, setWeight: 10%
+
+Argo Rollouts escala:
+- Stable ReplicaSet: 9 pods (90%)
+- Canary ReplicaSet: 1 pod  (10%)
+
+El Service de Kubernetes hace round-robin entre los 10 pods
+→ ~10% del tráfico va al canary (aproximado, no exacto)
+```
+
+**Problema de Granularidad**:
+
+La precisión del split depende directamente del número de réplicas. Con pocas réplicas, los porcentajes reales divergen significativamente de los configurados:
+
+```
+Con 3 réplicas y setWeight: 10%
+→ Argo Rollouts no puede crear 0.3 pods
+→ Resultado: 2 pods stable + 1 pod canary
+→ Tráfico real: ~33% a canary (NO 10%)  ← DIVERGENCIA SIGNIFICATIVA
+
+Con 10 réplicas y setWeight: 10%
+→ 9 pods stable + 1 pod canary
+→ Tráfico real: ~10% a canary ✅ (aceptable)
+
+Con 10 réplicas y setWeight: 15%
+→ Argo Rollouts redondea: 8 pods stable + 2 pods canary
+→ Tráfico real: ~20% a canary (NO 15%) ← DIVERGENCIA
+
+Con 100 réplicas y setWeight: 1%
+→ 99 pods stable + 1 pod canary
+→ Tráfico real: ~1% a canary ✅ (preciso, pero costoso en recursos)
+```
+
+**Tabla de Granularidad por Número de Réplicas**:
+
+| Réplicas | Porcentajes Posibles | Granularidad |
+|----------|---------------------|--------------|
+| 2 | 50%, 100% | Muy baja |
+| 3 | 33%, 67%, 100% | Baja |
+| 5 | 20%, 40%, 60%, 80%, 100% | Media-baja |
+| 10 | 10%, 20%, 30%... 100% | Media |
+| 20 | 5%, 10%, 15%... 100% | Buena |
+| 100 | 1%, 2%, 3%... 100% | Alta (costosa) |
+
+**Limitaciones Clave**:
+- La distribución es estadística (round-robin), no determinística
+- No soporta enrutamiento por headers, cookies o atributos de request
+- No permite A/B testing basado en segmentos de usuario
+- Requiere más réplicas para mayor precisión = más recursos = más costo
+- Sticky sessions no garantizadas (un usuario puede alternar entre versiones)
+
+---
+
+### Despliegue Progresivo con Solo Istio (Sin Argo Rollouts)
+
+Istio proporciona traffic splitting **preciso a nivel de red** mediante VirtualService y DestinationRule, independientemente del número de réplicas.
+
+**Mecanismo**:
+```
+Configuración: VirtualService con weight: 10
+
+Istio Envoy Proxy intercepta cada request y decide:
+- 90% → pods con label version=stable
+- 10% → pods con label version=canary
+
+Precisión: Exacta al porcentaje configurado
+Independiente del número de réplicas
+```
+
+**Implementación con Solo Istio**:
+
+```yaml
+# 1. Dos Deployments estándar de Kubernetes
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-app-stable
+spec:
+  replicas: 3
+  template:
+    metadata:
+      labels:
+        app: my-app
+        version: v1.0.0
+    spec:
+      containers:
+      - name: my-app
+        image: my-app:v1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-app-canary
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: my-app
+        version: v2.0.0
+    spec:
+      containers:
+      - name: my-app
+        image: my-app:v2.0.0
+
+# 2. DestinationRule con subsets
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: my-app
+spec:
+  host: my-app
+  subsets:
+  - name: stable
+    labels:
+      version: v1.0.0
+  - name: canary
+    labels:
+      version: v2.0.0
+
+# 3. VirtualService con weights exactos
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: my-app
+spec:
+  hosts:
+  - my-app
+  http:
+  - route:
+    - destination:
+        host: my-app
+        subset: stable
+      weight: 90
+    - destination:
+        host: my-app
+        subset: canary
+      weight: 10
+```
+
+**Progresión Manual**:
+
+Con solo Istio, la progresión de tráfico es completamente manual:
+
+```bash
+# Paso 1: 10% canary
+kubectl patch virtualservice my-app --type merge -p '
+spec:
+  http:
+  - route:
+    - destination: {host: my-app, subset: stable}
+      weight: 90
+    - destination: {host: my-app, subset: canary}
+      weight: 10'
+
+# Paso 2: Operador revisa métricas manualmente en Grafana/Kiali
+# Paso 3: Si todo OK, incrementar a 50%
+kubectl patch virtualservice my-app --type merge -p '
+spec:
+  http:
+  - route:
+    - destination: {host: my-app, subset: stable}
+      weight: 50
+    - destination: {host: my-app, subset: canary}
+      weight: 50'
+
+# Paso 4: Operador revisa métricas nuevamente
+# Paso 5: Promote a 100%
+kubectl patch virtualservice my-app --type merge -p '
+spec:
+  http:
+  - route:
+    - destination: {host: my-app, subset: canary}
+      weight: 100'
+
+# Paso 6: Eliminar deployment stable viejo manualmente
+kubectl delete deployment my-app-stable
+
+# Paso 7: Renombrar canary a stable manualmente
+# ... actualizar labels, VirtualService, DestinationRule
+```
+
+**Ventajas de Solo Istio**:
+- ✅ Traffic splitting preciso (exacto al %)
+- ✅ Soporta enrutamiento por headers, cookies, paths
+- ✅ No requiere CRDs adicionales
+- ✅ Menor complejidad de componentes
+- ✅ Funciona con Deployments estándar de Kubernetes
+
+**Limitaciones de Solo Istio**:
+- ❌ Todo es manual (progresión, monitoreo, rollback)
+- ❌ Requiere gestionar dos Deployments separados
+- ❌ No hay análisis automatizado de métricas
+- ❌ No hay rollback automático ante degradación
+- ❌ No hay pausas ni aprobaciones configurables
+- ❌ Propenso a error humano (olvidar un paso, equivocarse en weights)
+- ❌ No hay historial de rollouts ni auditoría
+- ❌ Cleanup manual de recursos después de promote/rollback
+
+---
+
+### Argo Rollouts + Istio: Automatización Completa
+
+La combinación de Argo Rollouts con Istio proporciona lo mejor de ambos mundos: precisión de tráfico de Istio con automatización de Argo Rollouts.
+
+**Mecanismo**:
+```
+1. Argo Rollouts gestiona el ciclo de vida del Rollout
+2. Crea y escala ReplicaSets automáticamente
+3. Actualiza VirtualService de Istio con weights exactos
+4. Ejecuta Analysis Templates contra Prometheus/Thanos
+5. Progresa o hace rollback automáticamente
+6. Limpia recursos automáticamente al finalizar
+```
+
+**Configuración**:
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: my-app
+spec:
+  strategy:
+    canary:
+      steps:
+      - setWeight: 10
+      - pause: {duration: 2m}
+      - analysis:
+          templates:
+          - templateName: success-rate
+      - setWeight: 50
+      - pause: {duration: 5m}
+      - analysis:
+          templates:
+          - templateName: success-rate
+          - templateName: latency-check
+      - setWeight: 100
+      
+      # Istio gestiona el traffic splitting real
+      trafficRouting:
+        istio:
+          virtualService:
+            name: my-app-vsvc
+            routes: [primary]
+          destinationRule:
+            name: my-app-dest-rule
+            canarySubsetName: canary
+            stableSubsetName: stable
+```
+
+**Flujo Automatizado**:
+```
+1. Developer cambia imagen en Rollout manifest
+2. Argo CD sincroniza cambio desde Git
+3. Argo Rollouts crea nuevo ReplicaSet (canary)
+4. Argo Rollouts actualiza VirtualService → 10% canary
+5. Pausa 2 minutos (warm-up)
+6. Analysis ejecuta queries Prometheus → success rate 97% ✅
+7. Argo Rollouts actualiza VirtualService → 50% canary
+8. Pausa 5 minutos
+9. Analysis ejecuta queries → success rate 96%, latency OK ✅
+10. Argo Rollouts actualiza VirtualService → 100% canary
+11. Old ReplicaSet se escala a 0 automáticamente
+12. VirtualService se limpia automáticamente
+```
+
+---
+
+### Tabla Comparativa Completa
+
+| Aspecto | Solo Réplicas (sin mesh) | Solo Istio | Argo Rollouts + Istio |
+|---------|--------------------------|-----------|----------------------|
+| **Precisión de Traffic Split** | ❌ Aproximada (depende de réplicas) | ✅ Exacta (a nivel de red) | ✅ Exacta (a nivel de red) |
+| **Granularidad Mínima** | 1/N réplicas (ej: 33% con 3 pods) | 1% | 1% |
+| **Progresión de Tráfico** | ✅ Automática (Argo Rollouts) | ❌ Manual (kubectl patch) | ✅ Automática |
+| **Análisis de Métricas** | ✅ Automatizado | ❌ Manual (revisar Grafana) | ✅ Automatizado |
+| **Rollback Automático** | ✅ Basado en métricas | ❌ Manual | ✅ Basado en métricas |
+| **Rollback Manual** | ✅ kubectl argo rollouts undo | ✅ kubectl patch weights | ✅ kubectl argo rollouts undo |
+| **Pausas y Aprobaciones** | ✅ Configurable | ❌ No | ✅ Configurable |
+| **Enrutamiento por Headers** | ❌ No | ✅ Sí | ✅ Sí |
+| **A/B Testing** | ❌ No | ✅ Posible (manual) | ✅ Con Experiments |
+| **Gestión de ReplicaSets** | ✅ Automática (1 Rollout) | ❌ Manual (2 Deployments) | ✅ Automática (1 Rollout) |
+| **Cleanup Post-Rollout** | ✅ Automático | ❌ Manual | ✅ Automático |
+| **Historial y Auditoría** | ✅ Revision history | ❌ No nativo | ✅ Revision history |
+| **GitOps Friendly** | ✅ Completo | 🟡 Parcial (2 Deployments) | ✅ Completo |
+| **Complejidad Operacional** | Media | Baja | Media |
+| **Overhead de Recursos** | Medio (más réplicas = más precisión) | Bajo (Istio sidecars) | Medio (controller + sidecars) |
+| **Riesgo de Error Humano** | Bajo | 🔴 Alto (todo manual) | Bajo |
+| **Requisitos de Infraestructura** | Argo Rollouts | Istio | Argo Rollouts + Istio |
+| **Curva de Aprendizaje** | Media | Baja-Media | Media-Alta |
+
+---
+
+### ¿Cuándo Usar Cada Enfoque?
+
+#### Solo Réplicas (sin Istio)
+**Recomendado cuando**:
+- No hay service mesh disponible en el cluster
+- Aplicaciones con alto número de réplicas (>10) donde la granularidad es aceptable
+- Entornos de desarrollo o staging donde la precisión no es crítica
+- Equipos que quieren empezar con progressive delivery sin instalar Istio
+
+#### Solo Istio (sin Argo Rollouts)
+**Recomendado cuando**:
+- Istio ya está instalado pero no se quiere agregar más componentes
+- Despliegues infrecuentes donde el proceso manual es aceptable
+- Equipos pequeños con operadores experimentados en Istio
+- Casos puntuales de canary testing (no como práctica habitual)
+- Presupuesto limitado para herramientas adicionales
+
+#### Argo Rollouts + Istio (Recomendado para esta PoC)
+**Recomendado cuando**:
+- Se requiere progressive delivery como práctica estándar
+- Múltiples equipos despliegan frecuentemente
+- Se necesita automatización completa (análisis, rollback, cleanup)
+- Se requiere A/B testing con métricas de negocio
+- Compliance requiere auditoría de despliegues
+- Se busca reducir error humano en procesos de deployment
+- Escala enterprise con decenas o cientos de aplicaciones
+
+### Conclusión de la Comparativa
+
+Para la plataforma actual, la combinación **Argo Rollouts + Istio** es la opción recomendada porque:
+
+1. **Istio ya está disponible** en la infraestructura EKS existente
+2. **La automatización es crítica** para escalar a 1000+ aplicaciones
+3. **El análisis automatizado** elimina dependencia de operadores humanos 24/7
+4. **El rollback automático** reduce el MTTR (Mean Time To Recovery) de minutos a segundos
+5. **La auditoría nativa** cumple con requisitos de compliance y gobernanza
+
+Sin embargo, es importante reconocer que **solo Istio** puede ser una alternativa válida para equipos que están comenzando su journey de progressive delivery y quieren una adopción más gradual antes de incorporar Argo Rollouts.
+
+---
 
 ## Referencias
 
