@@ -2089,7 +2089,13 @@ Grafana Dashboard debe mostrar:
 
 ## Comparativa: Mecanismos de Traffic Splitting – Solo Réplicas vs Solo Istio vs Argo Rollouts + Istio
 
-### Despliegue Progresivo con Porcentajes Estáticos (Sin Service Mesh)
+La siguiente comparativa analiza los tres enfoques de traffic splitting separados por estrategia de despliegue: **Canary Deployment** y **Blue-Green Deployment**.
+
+---
+
+### PARTE 1: Comparativa para Canary Deployment
+
+#### Canary con Solo Réplicas (Sin Service Mesh)
 
 Cuando Argo Rollouts opera **sin** un service mesh como Istio, el traffic splitting se logra mediante el **escalado proporcional de réplicas de pods**. El Service de Kubernetes distribuye tráfico por round-robin entre todos los pods disponibles.
 
@@ -2148,7 +2154,7 @@ Con 100 réplicas y setWeight: 1%
 
 ---
 
-### Despliegue Progresivo con Solo Istio (Sin Argo Rollouts)
+#### Canary con Solo Istio (Sin Argo Rollouts)
 
 Istio proporciona traffic splitting **preciso a nivel de red** mediante VirtualService y DestinationRule, independientemente del número de réplicas.
 
@@ -2296,7 +2302,7 @@ kubectl delete deployment my-app-stable
 
 ---
 
-### Argo Rollouts + Istio: Automatización Completa
+#### Canary con Argo Rollouts + Istio: Automatización Completa
 
 La combinación de Argo Rollouts con Istio proporciona lo mejor de ambos mundos: precisión de tráfico de Istio con automatización de Argo Rollouts.
 
@@ -2363,7 +2369,7 @@ spec:
 
 ---
 
-### Tabla Comparativa Completa
+#### Tabla Comparativa: Canary Deployment
 
 | Aspecto | Solo Réplicas (sin mesh) | Solo Istio | Argo Rollouts + Istio |
 |---------|--------------------------|-----------|----------------------|
@@ -2372,58 +2378,230 @@ spec:
 | **Progresión de Tráfico** | ✅ Automática (Argo Rollouts) | ❌ Manual (kubectl patch) | ✅ Automática |
 | **Análisis de Métricas** | ✅ Automatizado | ❌ Manual (revisar Grafana) | ✅ Automatizado |
 | **Rollback Automático** | ✅ Basado en métricas | ❌ Manual | ✅ Basado en métricas |
-| **Rollback Manual** | ✅ kubectl argo rollouts undo | ✅ kubectl patch weights | ✅ kubectl argo rollouts undo |
 | **Pausas y Aprobaciones** | ✅ Configurable | ❌ No | ✅ Configurable |
 | **Enrutamiento por Headers** | ❌ No | ✅ Sí | ✅ Sí |
-| **A/B Testing** | ❌ No | ✅ Posible (manual) | ✅ Con Experiments |
 | **Gestión de ReplicaSets** | ✅ Automática (1 Rollout) | ❌ Manual (2 Deployments) | ✅ Automática (1 Rollout) |
 | **Cleanup Post-Rollout** | ✅ Automático | ❌ Manual | ✅ Automático |
 | **Historial y Auditoría** | ✅ Revision history | ❌ No nativo | ✅ Revision history |
-| **GitOps Friendly** | ✅ Completo | 🟡 Parcial (2 Deployments) | ✅ Completo |
-| **Complejidad Operacional** | Media | Baja | Media |
-| **Overhead de Recursos** | Medio (más réplicas = más precisión) | Bajo (Istio sidecars) | Medio (controller + sidecars) |
+| **Overhead de Recursos** | Medio (más réplicas = más precisión) | Bajo | Medio (controller + sidecars) |
 | **Riesgo de Error Humano** | Bajo | 🔴 Alto (todo manual) | Bajo |
-| **Requisitos de Infraestructura** | Argo Rollouts | Istio | Argo Rollouts + Istio |
-| **Curva de Aprendizaje** | Media | Baja-Media | Media-Alta |
 
 ---
 
-### ¿Cuándo Usar Cada Enfoque?
+### PARTE 2: Comparativa para Blue-Green Deployment
 
-#### Solo Réplicas (sin Istio)
-**Recomendado cuando**:
-- No hay service mesh disponible en el cluster
-- Aplicaciones con alto número de réplicas (>10) donde la granularidad es aceptable
-- Entornos de desarrollo o staging donde la precisión no es crítica
-- Equipos que quieren empezar con progressive delivery sin instalar Istio
+El despliegue Blue-Green opera de forma fundamentalmente diferente al Canary: en lugar de dividir tráfico progresivamente, mantiene dos ambientes completos (blue = activo, green = preview) y realiza un switch instantáneo del 100% del tráfico.
 
-#### Solo Istio (sin Argo Rollouts)
-**Recomendado cuando**:
-- Istio ya está instalado pero no se quiere agregar más componentes
-- Despliegues infrecuentes donde el proceso manual es aceptable
-- Equipos pequeños con operadores experimentados en Istio
-- Casos puntuales de canary testing (no como práctica habitual)
-- Presupuesto limitado para herramientas adicionales
+#### Blue-Green con Solo Réplicas (Sin Service Mesh)
 
-#### Argo Rollouts + Istio (Recomendado para esta PoC)
-**Recomendado cuando**:
-- Se requiere progressive delivery como práctica estándar
-- Múltiples equipos despliegan frecuentemente
-- Se necesita automatización completa (análisis, rollback, cleanup)
-- Se requiere A/B testing con métricas de negocio
-- Compliance requiere auditoría de despliegues
-- Se busca reducir error humano en procesos de deployment
-- Escala enterprise con decenas o cientos de aplicaciones
+Kubernetes no ofrece Blue-Green nativo. Sin Istio ni Argo Rollouts, se implementa manualmente mediante dos Deployments y un Service que cambia de selector.
+
+**Mecanismo**:
+```
+Estado inicial:
+  Deployment "my-app-blue" (v1.0.0) ← Service apunta aquí (selector: version=blue)
+  
+Deploy de nueva versión:
+  Deployment "my-app-green" (v2.0.0) ← Se crea, pero Service NO apunta aquí aún
+
+Switch (promote):
+  kubectl patch service my-app -p '{"spec":{"selector":{"version":"green"}}}'
+  → 100% tráfico cambia instantáneamente de blue a green
+
+Rollback:
+  kubectl patch service my-app -p '{"spec":{"selector":{"version":"blue"}}}'
+  → 100% tráfico vuelve a blue
+```
+
+**Limitaciones**:
+- ❌ Todo es manual (crear deployment, cambiar selector, cleanup)
+- ❌ No hay preview service para testing antes del switch
+- ❌ No hay análisis automatizado pre-switch
+- ❌ No hay período de gracia post-switch
+- ❌ Propenso a error humano (selector incorrecto, olvidar cleanup)
+- ❌ Sin auditoría ni historial
+- ✅ Switch instantáneo (cambio de selector)
+- ✅ Rollback instantáneo (revertir selector)
+- ✅ No requiere componentes adicionales
+
+#### Blue-Green con Solo Istio (Sin Argo Rollouts)
+
+Istio permite implementar Blue-Green mediante VirtualService con weights 100/0 y enrutamiento por headers para acceder al ambiente preview.
+
+**Mecanismo**:
+```
+Estado inicial:
+  VirtualService: 100% → subset "blue" (v1.0.0)
+  
+Deploy de nueva versión:
+  Deployment "my-app-green" (v2.0.0) se crea
+  VirtualService: 100% → blue, pero requests con header "x-env: preview" → green
+
+Testing:
+  curl -H "x-env: preview" https://api.example.com/  → green (v2.0.0)
+  curl https://api.example.com/                        → blue (v1.0.0)
+
+Switch (promote):
+  kubectl patch virtualservice → 100% → green
+
+Rollback:
+  kubectl patch virtualservice → 100% → blue
+```
+
+**Ventajas sobre solo réplicas**:
+- ✅ Preview accesible por headers antes del switch (testing dirigido)
+- ✅ Switch preciso a nivel de red
+- ✅ Posibilidad de enrutar testers específicos al preview (por header, cookie, device-id)
+- ✅ Funciona con Deployments estándar
+
+**Limitaciones**:
+- ❌ Gestión manual de dos Deployments
+- ❌ Switch manual (kubectl patch)
+- ❌ No hay análisis automatizado pre/post switch
+- ❌ Cleanup manual del ambiente viejo
+- ❌ No hay período de gracia configurable
+- ❌ Sin historial ni auditoría
+
+**Ejemplo de acceso al preview por headers**:
+```
+Reglas de enrutamiento en VirtualService:
+
+  Header "x-env: staging"     → green (preview)
+  Header "x-device-id: test1" → green (preview)
+  Header "x-document-id: *"   → green (preview)
+  Sin header especial          → blue (active)
+
+Esto permite que QA y testers validen la nueva versión
+sin afectar a ningún usuario real.
+```
+
+#### Blue-Green con Argo Rollouts + Istio
+
+Argo Rollouts gestiona el ciclo de vida completo del Blue-Green con Istio proporcionando el enrutamiento preciso y acceso al preview por headers.
+
+**Mecanismo**:
+```
+1. Argo Rollouts crea nuevo ReplicaSet (green/preview)
+2. Preview service disponible para testing interno
+3. Istio permite acceso al preview por headers
+4. Pre-promotion analysis ejecuta validaciones automáticas
+5. Si métricas OK → switch automático de active service
+6. Post-promotion analysis valida estabilidad
+7. Ambiente viejo se mantiene por scaleDownDelaySeconds
+8. Cleanup automático después del período de gracia
+```
+
+**Flujo Automatizado**:
+```
+1. Developer cambia imagen en Rollout manifest
+2. Argo CD sincroniza cambio desde Git
+3. Argo Rollouts crea nuevo ReplicaSet (green)
+4. Preview service apunta al green → QA puede testear
+5. Istio enruta requests con headers especiales al preview
+6. Pre-promotion analysis ejecuta queries Prometheus
+7. Si métricas OK → Argo Rollouts hace switch del active service
+8. 100% tráfico va a green instantáneamente
+9. Post-promotion analysis valida estabilidad
+10. Blue se mantiene 30 minutos (configurable) para rollback rápido
+11. Después del período de gracia → blue se escala a 0
+```
+
+**Capacidades exclusivas de Argo Rollouts + Istio para Blue-Green**:
+- ✅ Preview service automático (accesible antes del switch)
+- ✅ Pre-promotion analysis (validación automática antes del switch)
+- ✅ Post-promotion analysis (validación después del switch)
+- ✅ autoPromotionSeconds (promote automático después de N segundos)
+- ✅ scaleDownDelaySeconds (período de gracia para rollback)
+- ✅ Anti-affinity entre blue y green (distribución en nodos diferentes)
+- ✅ Header-based routing via Istio para testing dirigido del preview
+- ✅ Rollback instantáneo durante período de gracia
+- ✅ Cleanup automático de recursos
+
+#### Tabla Comparativa: Blue-Green Deployment
+
+| Aspecto | Solo Réplicas (sin mesh) | Solo Istio | Argo Rollouts + Istio |
+|---------|--------------------------|-----------|----------------------|
+| **Switch de tráfico** | Manual (cambiar selector del Service) | Manual (kubectl patch VirtualService) | ✅ Automático (con analysis) |
+| **Preview service** | ❌ No | 🟡 Manual (header routing) | ✅ Automático |
+| **Acceso al preview por headers** | ❌ No | ✅ Sí (config manual) | ✅ Sí (integrado) |
+| **Pre-promotion analysis** | ❌ No | ❌ No | ✅ Automatizado |
+| **Post-promotion analysis** | ❌ No | ❌ No | ✅ Automatizado |
+| **Rollback** | Manual (revertir selector) | Manual (revertir weights) | ✅ Automático o manual |
+| **Período de gracia** | ❌ No (manual) | ❌ No (manual) | ✅ scaleDownDelaySeconds |
+| **Cleanup automático** | ❌ Manual | ❌ Manual | ✅ Automático |
+| **Gestión de Deployments** | ❌ Manual (2 Deployments) | ❌ Manual (2 Deployments) | ✅ Automática (1 Rollout) |
+| **Historial y Auditoría** | ❌ No | ❌ No | ✅ Revision history |
+| **autoPromotionSeconds** | ❌ No | ❌ No | ✅ Configurable |
+| **Anti-affinity blue/green** | ❌ Manual | ❌ Manual | ✅ Configurable |
+| **Overhead de Recursos** | Alto (2x Deployments completos) | Alto (2x Deployments completos) | Alto (2x ReplicaSets, pero gestionado) |
+| **Riesgo de Error Humano** | 🔴 Alto | 🔴 Alto | Bajo |
+| **Zero Downtime** | ✅ Sí (switch de selector) | ✅ Sí (switch de weights) | ✅ Sí |
+
+---
+
+### PARTE 3: Resumen General y Recomendaciones
+
+#### ¿Cuándo Usar Cada Enfoque?
+
+**Solo Réplicas (sin Istio)**
+
+| Para Canary | Para Blue-Green |
+|-------------|----------------|
+| Apps con >10 réplicas donde granularidad es aceptable | Entornos simples sin necesidad de preview |
+| Entornos de desarrollo/staging | Equipos pequeños con procesos manuales establecidos |
+| Equipos que inician con progressive delivery sin Istio | Despliegues infrecuentes |
+
+**Solo Istio (sin Argo Rollouts)**
+
+| Para Canary | Para Blue-Green |
+|-------------|----------------|
+| Despliegues infrecuentes donde el proceso manual es aceptable | Cuando se necesita testing por headers antes del switch |
+| Equipos pequeños con operadores experimentados en Istio | Casos puntuales donde QA necesita validar en preview |
+| Casos puntuales de canary testing | Equipos que ya dominan Istio y prefieren no agregar componentes |
+
+**Argo Rollouts + Istio (Recomendado)**
+
+| Para Canary | Para Blue-Green |
+|-------------|----------------|
+| Progressive delivery como práctica estándar | Aplicaciones que requieren validación completa antes del switch |
+| Múltiples equipos desplegando frecuentemente | Necesidad de pre/post-promotion analysis automatizado |
+| Automatización completa (análisis, rollback, cleanup) | Preview service automático para QA |
+| A/B testing con métricas de negocio | Período de gracia configurable para rollback rápido |
+| Escala enterprise con cientos de aplicaciones | Compliance que requiere auditoría de despliegues |
+
+#### ¿Canary o Blue-Green? Criterios de Selección
+
+| Criterio | Canary | Blue-Green |
+|----------|--------|------------|
+| **Validación progresiva** | ✅ Ideal (10% → 25% → 50% → 100%) | ❌ No (switch es 0% → 100%) |
+| **Blast radius reducido** | ✅ Solo % configurado afectado | ❌ 100% afectado después del switch |
+| **Testing pre-producción** | 🟡 Limitado (canary recibe tráfico real) | ✅ Preview service para testing aislado |
+| **Velocidad de rollback** | Segundos (revert weight) | Instantáneo (revert active service) |
+| **Overhead de recursos** | Medio (réplicas proporcionales) | Alto (2x ambiente completo) |
+| **Complejidad de métricas** | Alta (comparar canary vs stable) | Media (validar preview, luego monitorear post-switch) |
+| **Ideal para** | Releases frecuentes, validación con tráfico real | Releases grandes, cambios de infraestructura, hotfixes |
 
 ### Conclusión de la Comparativa
 
-Para la plataforma actual, la combinación **Argo Rollouts + Istio** es la opción recomendada porque:
+Para la plataforma actual, la combinación **Argo Rollouts + Istio** es la opción recomendada para ambas estrategias:
 
-1. **Istio ya está disponible** en la infraestructura EKS existente
-2. **La automatización es crítica** para escalar a 1000+ aplicaciones
-3. **El análisis automatizado** elimina dependencia de operadores humanos 24/7
-4. **El rollback automático** reduce el MTTR (Mean Time To Recovery) de minutos a segundos
-5. **La auditoría nativa** cumple con requisitos de compliance y gobernanza
+**Para Canary**:
+1. Istio proporciona traffic splitting preciso al 1%
+2. Argo Rollouts automatiza la progresión y el análisis
+3. Rollback automático reduce el MTTR de minutos a segundos
+4. Ideal para releases frecuentes con validación progresiva
+
+**Para Blue-Green**:
+1. Istio habilita acceso al preview por headers (staging, device-id, document-id)
+2. Argo Rollouts automatiza pre/post-promotion analysis
+3. Preview service automático elimina gestión manual de dos Deployments
+4. Período de gracia configurable permite rollback instantáneo post-switch
+
+**Recomendación por tipo de aplicación**:
+- **Aplicaciones con releases frecuentes** → Canary con Argo Rollouts + Istio
+- **Aplicaciones con cambios grandes o de infraestructura** → Blue-Green con Argo Rollouts + Istio
+- **Hotfixes urgentes** → Blue-Green (switch rápido con preview para validación)
+- **Experimentación funcional** → Canary + A/B Testing (Experiments)
 
 Sin embargo, es importante reconocer que **solo Istio** puede ser una alternativa válida para equipos que están comenzando su journey de progressive delivery y quieren una adopción más gradual antes de incorporar Argo Rollouts.
 
