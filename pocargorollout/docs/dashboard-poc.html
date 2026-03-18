@@ -92,6 +92,7 @@
   <a href="#comparativas">Comparativas</a>
   <a href="#fflags">Feature Flags vs Rollouts</a>
   <a href="#desafios">Desafíos</a>
+  <a href="#operaciones">Operaciones</a>
   <a href="#adopcion">Plan de Adopción</a>
 </nav>
 
@@ -566,6 +567,173 @@
   </div>
 </section>
 
+<!-- OPERACIONES: PROMOTE, ABORT, ROLLBACK -->
+<section id="operaciones">
+  <h2>🎮 Operaciones: Promote, Abort y Rollback con ArgoCD</h2>
+
+  <div class="card card-accent" style="margin-bottom:1.2rem;">
+    <p><strong>Argo CD</strong> sincroniza el estado declarativo de Git con el cluster (aplica el recurso Rollout). <strong>Argo Rollouts</strong> gestiona la progresión del despliegue: controla ReplicaSets, pesos de tráfico en Istio y ejecución de análisis. Ninguna operación de Rollouts (promote, abort) modifica Git, por lo que ArgoCD no detecta drift.</p>
+  </div>
+
+  <h3>Flujo ArgoCD + Argo Rollouts (Auto-Sync)</h3>
+  <div class="diagram">┌──────────────┐     ┌──────────────┐     ┌──────────────────────┐
+│  Git Push    │────▶│   Argo CD    │────▶│   Argo Rollouts      │
+│ (nueva       │     │  (detecta    │     │  (inicia progresión  │
+│  imagen)     │     │   cambio,    │     │   canary/blue-green) │
+│              │     │   sync auto) │     │                      │
+└──────────────┘     └──────────────┘     └──────────────────────┘
+                                                    │
+                                          ┌─────────┴─────────┐
+                                          │                   │
+                                    ┌─────▼─────┐     ┌──────▼──────┐
+                                    │ Métricas  │     │  Métricas   │
+                                    │   OK ✅   │     │  Malas ❌   │
+                                    │ Progresa  │     │   Abort     │
+                                    │ al 100%   │     │ automático  │
+                                    └───────────┘     └─────────────┘</div>
+
+  <h3>Operaciones de Control</h3>
+  <div class="grid grid-3" style="margin-bottom:1.2rem;">
+    <div class="card card-success">
+      <h3>▶️ Promote</h3>
+      <p>Avanza la progresión <strong>un paso</strong>. Si el rollout está pausado, salta la pausa y continúa al siguiente step.</p>
+      <div class="diagram" style="font-size:.75rem;">setWeight 10% → [PAUSED]
+  → promote
+    → setWeight 25% → [PAUSED]</div>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Uso:</strong> Control manual paso a paso, validando métricas en cada etapa.</p>
+      <code style="font-size:.8rem;background:#f0f0f0;padding:.2rem .4rem;border-radius:4px;">kubectl argo rollouts promote canary-demo -n canary-demo</code>
+    </div>
+    <div class="card card-accent">
+      <h3>⏩ Promote Full</h3>
+      <p>Completa el rollout <strong>inmediatamente</strong>, saltando todos los pasos restantes. La versión canary se convierte en stable al 100%.</p>
+      <div class="diagram" style="font-size:.75rem;">setWeight 25% → [PAUSED]
+  → promote --full
+    → 100% ✅ (Healthy)</div>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Uso:</strong> Cuando ya validaste que la versión es estable y quieres acelerar.</p>
+      <code style="font-size:.8rem;background:#f0f0f0;padding:.2rem .4rem;border-radius:4px;">kubectl argo rollouts promote --full canary-demo -n canary-demo</code>
+    </div>
+    <div class="card card-danger">
+      <h3>🛑 Abort</h3>
+      <p>Cancela la progresión y devuelve <strong>100% del tráfico a stable</strong>. Pods canary se eliminan. Rollout queda en estado "Degraded".</p>
+      <div class="diagram" style="font-size:.75rem;">setWeight 50%
+  → abort
+    → 0% canary / 100% stable
+      (Degraded)</div>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Uso:</strong> Emergencia. Métricas indican degradación.</p>
+      <code style="font-size:.8rem;background:#f0f0f0;padding:.2rem .4rem;border-radius:4px;">kubectl argo rollouts abort canary-demo -n canary-demo</code>
+    </div>
+  </div>
+
+  <h3>Tabla Comparativa de Operaciones</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Operación</th><th>Efecto</th><th>Estado Final</th><th>Modifica Git</th><th>Velocidad</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag tag-ok">promote</span></td><td>Avanza 1 paso</td><td>Progressing / Paused</td><td>No</td><td>Gradual</td></tr>
+        <tr><td><span class="tag tag-info">promote --full</span></td><td>Completa rollout</td><td>Healthy</td><td>No</td><td>Inmediato</td></tr>
+        <tr><td><span class="tag tag-warn">abort</span></td><td>Cancela, regresa a stable</td><td>Degraded</td><td>No</td><td>Inmediato</td></tr>
+        <tr><td><span class="tag tag-warn">undo</span></td><td>Revierte spec a revisión anterior</td><td>Progressing</td><td>⚠️ Sí (drift)</td><td>Inmediato</td></tr>
+        <tr><td><span class="tag tag-info">retry</span></td><td>Reintenta rollout degraded</td><td>Progressing</td><td>No</td><td>Gradual</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>⚠️ Por Qué NO Usar <code>undo</code> con ArgoCD Auto-Sync</h3>
+  <div class="grid grid-2" style="margin-bottom:1.2rem;">
+    <div class="card card-danger">
+      <h3>🔴 Problema con <code>undo</code></h3>
+      <p><code>undo</code> modifica el <code>.spec</code> del Rollout directamente en el cluster, creando drift con Git:</p>
+      <div class="diagram" style="font-size:.75rem;">Git dice:     imagen: app:v2.0.0
+Cluster dice: imagen: app:v1.0.0
+
+ArgoCD detecta: OutOfSync ⚠️
+
+Si auto-sync habilitado:
+→ ArgoCD re-aplica v2.0.0 💥
+→ Loop: undo → sync → undo...</div>
+    </div>
+    <div class="card card-success">
+      <h3>✅ Flujo Correcto de Rollback</h3>
+      <p>El rollback debe hacerse a través de Git para mantener consistencia GitOps:</p>
+      <div class="diagram" style="font-size:.75rem;">1. Rollouts detecta métricas malas
+   → ABORT automático
+
+2. Equipo investiga el problema
+
+3. git revert HEAD && git push
+
+4. ArgoCD detecta cambio en Git
+   → Sincroniza automáticamente
+
+5. Git y cluster consistentes ✅</div>
+    </div>
+  </div>
+
+  <h3>Estrategias de Rollback por Escenario</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Escenario</th><th>Acción Recomendada</th><th>Comando</th></tr></thead>
+      <tbody>
+        <tr><td>Emergencia inmediata (durante canary)</td><td><span class="tag tag-warn">Abort del rollout</span></td><td><code>kubectl argo rollouts abort &lt;name&gt;</code></td></tr>
+        <tr><td>Rollback automático (métricas malas)</td><td><span class="tag tag-ok">Configurar AnalysisTemplate</span></td><td>Automático por Argo Rollouts</td></tr>
+        <tr><td>Rollback definitivo</td><td><span class="tag tag-ok">Revertir commit en Git</span></td><td><code>git revert HEAD && git push</code></td></tr>
+        <tr><td>Rollback rápido (sin auto-sync)</td><td><span class="tag tag-info">Undo + sync manual después</span></td><td><code>kubectl argo rollouts undo &lt;name&gt;</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Mejores Prácticas</h3>
+  <div class="grid grid-2" style="margin-bottom:1.2rem;">
+    <div class="card card-success">
+      <h3>✅ Hacer</h3>
+      <ul>
+        <li>Siempre usar <strong>abort</strong> (nunca undo) con ArgoCD auto-sync</li>
+        <li>Configurar análisis automáticos en cada paso del canary</li>
+        <li>Revertir en Git después de un abort para consistencia GitOps</li>
+        <li>Mantener backward compatibility en todas las versiones</li>
+      </ul>
+    </div>
+    <div class="card card-danger">
+      <h3>❌ Evitar</h3>
+      <ul>
+        <li>Usar <code>undo</code> con auto-sync habilitado (genera loop)</li>
+        <li>Hacer rollback sin investigar la causa raíz</li>
+        <li>Modificar el cluster directamente sin pasar por Git</li>
+        <li>Omitir análisis automáticos para "ir más rápido"</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Comandos de Referencia Rápida</h3>
+  <div class="card">
+    <div class="diagram">
+# Ver estado del rollout
+kubectl argo rollouts get rollout canary-demo -n canary-demo
+
+# Ver estado con watch (tiempo real)
+kubectl argo rollouts get rollout canary-demo -n canary-demo --watch
+
+# Promover al siguiente paso
+kubectl argo rollouts promote canary-demo -n canary-demo
+
+# Promover directo al 100%
+kubectl argo rollouts promote --full canary-demo -n canary-demo
+
+# Abortar rollout (regresa a stable)
+kubectl argo rollouts abort canary-demo -n canary-demo
+
+# Reintentar rollout degradado
+kubectl argo rollouts retry canary-demo -n canary-demo
+
+# Ver historial de revisiones
+kubectl argo rollouts history canary-demo -n canary-demo
+
+# Abrir dashboard de Argo Rollouts
+kubectl argo rollouts dashboard --namespace canary-demo
+# Acceder en: http://localhost:3100/rollout/canary-demo</div>
+  </div>
+</section>
+
 <!-- PLAN DE ADOPCIÓN -->
 <section id="adopcion">
   <h2>📅 Plan de Adopción Recomendado</h2>
@@ -640,6 +808,7 @@
         <tr><td>📄 ArgoRolloutvsFlagger.md</td><td>Análisis comparativo detallado entre Argo Rollouts y Flagger</td></tr>
         <tr><td>📄 FFlagsvsRollout.md</td><td>Análisis de Feature Flags (Unleash) vs Argo Rollouts y estrategia de dos capas</td></tr>
         <tr><td>📄 installation-guide.md</td><td>Guía paso a paso de instalación del controlador y stack de monitoreo</td></tr>
+        <tr><td>📄 POC-DOCUMENTATION.md §Operaciones</td><td>Detalle de Promote, Abort, Rollback y flujo correcto GitOps con ArgoCD</td></tr>
       </tbody>
     </table>
   </div>
