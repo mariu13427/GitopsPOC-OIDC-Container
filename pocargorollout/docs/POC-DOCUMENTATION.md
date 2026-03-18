@@ -3538,6 +3538,120 @@ strategy:
 
 ---
 
+### HPA y PDB con Argo Rollouts
+
+#### Cómo Apuntan HPA y PDB al Rollout
+
+Cuando se usa Argo Rollouts, el recurso Rollout reemplaza al Deployment. Esto afecta cómo se configuran HPA y PDB:
+
+- **HPA**: Apunta directamente al Rollout via `scaleTargetRef` con `kind: Rollout`. Argo Rollouts implementa la interfaz `scale` subresource.
+- **PDB**: Apunta a los pods via `selector.matchLabels` (los labels definidos en `spec.template.metadata.labels` del Rollout).
+
+```yaml
+# HPA apuntando al Rollout
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout          # No Deployment
+    name: canary-demo
+  minReplicas: 2
+  maxReplicas: 10
+
+# PDB apuntando a los pods del Rollout
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: canary-demo      # Labels de los pods del Rollout
+```
+
+#### Comportamiento del HPA por Estrategia
+
+##### Blue-Green + HPA
+
+El HPA escala el Rollout usando las métricas del ReplicaSet que recibe el tráfico del servicio activo (stable). Cuando el HPA cambia el contador de réplicas:
+
+1. El controlador primero escala el ReplicaSet activo (stable)
+2. Luego escala el ReplicaSet preview (staging) para prepararse para el switch
+3. Si no hay RS recibiendo tráfico activo, usa todos los pods que hacen match con el selector base
+
+```
+HPA detecta alta carga
+  → Escala RS activo (stable) primero
+  → Escala RS preview (staging) después
+  → Preview listo para switch con misma capacidad
+```
+
+##### Canary (ReplicaSet-based, sin Istio) + HPA
+
+El HPA escala usando métricas de **todos los ReplicaSets** dentro del rollout. Como Argo Rollouts no controla el Service que envía tráfico a estos ReplicaSets, asume que todos están recibiendo tráfico.
+
+**Riesgo**: El porcentaje de tráfico al canary depende de la proporción de pods. Si el HPA escala, la proporción puede cambiar.
+
+```
+Sin Istio:
+  HPA escala 4 → 8 pods
+  Proporción de tráfico cambia según distribución de pods
+  ⚠️ El % de tráfico al canary se puede distorsionar
+```
+
+##### Canary (Traffic Routing con Istio) + HPA — Nuestro Caso
+
+Cuando se usa `trafficRouting` con Istio, el traffic splitting lo controla el VirtualService, no la proporción de réplicas. Esto desacopla el escalamiento del routing de tráfico.
+
+```
+Con Istio:
+  HPA escala 4 → 8 pods
+  Istio mantiene 10% canary / 90% stable (via VirtualService)
+  ✅ El % de tráfico NO se distorsiona
+```
+
+**Ventaja clave**: El HPA puede escalar libremente sin afectar la distribución de tráfico del canary.
+
+#### Riesgos del HPA con Rollouts
+
+| Riesgo | Severidad | Con Istio | Sin Istio |
+|--------|-----------|-----------|-----------|
+| Conflicto de réplicas (HPA vs Rollouts) | Bajo | Bajo | Medio |
+| Scale-down prematuro de pods canary | Medio | Bajo | Alto |
+| Métricas de análisis distorsionadas por escalamiento | Medio | Medio | Medio |
+| Race condition en abort + scale-down | Bajo | Bajo | Bajo |
+| Distorsión de % de tráfico canary | Alto | ❌ No aplica | ⚠️ Sí |
+
+#### Configuración Recomendada
+
+```yaml
+# En el Rollout - dejar que HPA controle réplicas
+spec:
+  replicas: null              # HPA controla el conteo
+  strategy:
+    canary:
+      maxSurge: "20%"         # Limita pods extra durante rollout
+      maxUnavailable: 0        # No perder pods stable
+      scaleDownDelaySeconds: 30  # Proteger scale-down post-rollout
+      steps:
+      - setWeight: 10
+      - pause: {duration: 60s}  # Suficiente para que HPA se estabilice
+      trafficRouting:
+        istio:
+          virtualService:
+            name: canary-demo   # Istio controla el tráfico, no las réplicas
+```
+
+#### Mejores Prácticas HPA + Rollouts
+
+1. **Usar `spec.replicas: null`** para evitar conflicto entre HPA y Rollouts por el conteo de réplicas
+2. **Pausas suficientes entre steps** (≥60s) para que el HPA se estabilice después de cada cambio de peso
+3. **Usar Istio para traffic routing** para desacoplar el escalamiento de la distribución de tráfico
+4. **Configurar `scaleDownDelaySeconds`** para evitar scale-down prematuro post-rollout
+5. **Monitorear métricas de HPA** durante rollouts para detectar escalamientos inesperados
+
+---
+
 ### Comandos de Referencia Rápida
 
 ```bash

@@ -243,6 +243,39 @@ ArgoCD detecta: OutOfSync ⚠️
 5. **Documentar runbooks** con los pasos exactos de rollback para cada servicio
 6. **Probar rollbacks regularmente** en ambientes de staging
 
+### HPA y PDB con Argo Rollouts
+
+#### Cómo Apuntan al Rollout
+
+| Recurso | Apunta a | Mecanismo |
+|---------|----------|-----------|
+| HPA | Rollout | `scaleTargetRef` con `kind: Rollout` (implementa scale subresource) |
+| PDB | Pods del Rollout | `selector.matchLabels` (labels de los pods) |
+
+#### Comportamiento del HPA por Estrategia
+
+**Blue-Green**: El HPA escala usando métricas del RS activo (stable). Prioriza escalar el RS activo primero, luego el preview para prepararse para el switch.
+
+**Canary sin Istio (ReplicaSet-based)**: El HPA usa métricas de todos los RS combinados. Como no controla el Service, asume que todos reciben tráfico. Riesgo: el % de tráfico al canary se distorsiona al escalar.
+
+**Canary con Istio (nuestro caso)**: El traffic splitting lo controla el VirtualService, no la proporción de réplicas. El HPA puede escalar libremente sin afectar la distribución de tráfico.
+
+#### Riesgos
+
+| Riesgo | Con Istio | Sin Istio |
+|--------|-----------|-----------|
+| Distorsión de % de tráfico canary | ❌ No aplica | ⚠️ Sí |
+| Conflicto de réplicas (HPA vs Rollouts) | Bajo | Medio |
+| Scale-down prematuro de pods canary | Bajo | Alto |
+| Métricas de análisis distorsionadas | Medio | Medio |
+
+#### Recomendaciones
+
+- Usar `spec.replicas: null` para que el HPA controle el conteo de réplicas
+- Pausas ≥60s entre steps para que el HPA se estabilice
+- Usar Istio para desacoplar escalamiento de distribución de tráfico
+- Configurar `scaleDownDelaySeconds` para evitar scale-down prematuro
+
 ### Comandos de Referencia Rápida
 
 ```bash

@@ -93,6 +93,7 @@
   <a href="#fflags">Feature Flags vs Rollouts</a>
   <a href="#desafios">Desafíos</a>
   <a href="#operaciones">Operaciones</a>
+  <a href="#hpa">HPA &amp; PDB</a>
   <a href="#adopcion">Plan de Adopción</a>
 </nav>
 
@@ -731,6 +732,114 @@ kubectl argo rollouts history canary-demo -n canary-demo
 # Abrir dashboard de Argo Rollouts
 kubectl argo rollouts dashboard --namespace canary-demo
 # Acceder en: http://localhost:3100/rollout/canary-demo</div>
+  </div>
+</section>
+
+<!-- HPA Y PDB CON ARGO ROLLOUTS -->
+<section id="hpa">
+  <h2>📐 HPA y PDB con Argo Rollouts</h2>
+
+  <div class="card card-accent" style="margin-bottom:1.2rem;">
+    <p>Cuando se usa Argo Rollouts, el recurso <strong>Rollout reemplaza al Deployment</strong>. El HPA apunta directamente al Rollout via <code>scaleTargetRef</code> con <code>kind: Rollout</code>. El PDB apunta a los pods via <code>selector.matchLabels</code>.</p>
+  </div>
+
+  <h3>Cómo Apuntan al Rollout</h3>
+  <div class="grid grid-2" style="margin-bottom:1.2rem;">
+    <div class="card card-success">
+      <h3>📈 HPA → Rollout</h3>
+      <div class="diagram" style="font-size:.75rem;">scaleTargetRef:
+  apiVersion: argoproj.io/v1alpha1
+  kind: Rollout    # No Deployment
+  name: canary-demo</div>
+      <p style="margin-top:.5rem;font-size:.85rem;">Argo Rollouts implementa la interfaz <code>scale</code> subresource, permitiendo al HPA escalar el Rollout igual que un Deployment.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>🛡️ PDB → Pods (via labels)</h3>
+      <div class="diagram" style="font-size:.75rem;">selector:
+  matchLabels:
+    app: canary-demo  # Labels de los pods</div>
+      <p style="margin-top:.5rem;font-size:.85rem;">El PDB no tiene <code>scaleTargetRef</code>. Usa <code>matchLabels</code> para encontrar los pods creados por el Rollout.</p>
+    </div>
+  </div>
+
+  <h3>Comportamiento del HPA por Estrategia</h3>
+  <div class="grid grid-3" style="margin-bottom:1.2rem;">
+    <div class="card card-accent">
+      <h3>🔵 Blue-Green + HPA</h3>
+      <p>HPA escala usando métricas del RS <strong>activo (stable)</strong>. Prioriza escalar el RS activo primero, luego el preview para prepararse para el switch.</p>
+      <div class="diagram" style="font-size:.72rem;">HPA detecta alta carga
+→ Escala RS activo primero
+→ Escala RS preview después
+→ Preview listo para switch</div>
+    </div>
+    <div class="card card-warning">
+      <h3>🐤 Canary sin Istio</h3>
+      <p>HPA usa métricas de <strong>todos los RS</strong> combinados. Asume que todos reciben tráfico. El % de tráfico depende de la proporción de pods.</p>
+      <div class="diagram" style="font-size:.72rem;">HPA escala 4 → 8 pods
+Proporción cambia ⚠️
+% tráfico canary se distorsiona</div>
+    </div>
+    <div class="card card-success">
+      <h3>🐤 Canary con Istio ✅</h3>
+      <p>El traffic splitting lo controla el <strong>VirtualService</strong>, no la proporción de réplicas. HPA puede escalar libremente.</p>
+      <div class="diagram" style="font-size:.72rem;">HPA escala 4 → 8 pods
+Istio mantiene 10%/90% ✅
+% tráfico NO se distorsiona</div>
+    </div>
+  </div>
+
+  <h3>Riesgos del HPA con Rollouts</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Riesgo</th><th>Severidad</th><th>Con Istio</th><th>Sin Istio</th></tr></thead>
+      <tbody>
+        <tr><td>Distorsión de % de tráfico canary</td><td>Alto</td><td><span class="tag tag-ok">No aplica</span></td><td><span class="tag tag-warn">⚠️ Sí</span></td></tr>
+        <tr><td>Conflicto de réplicas (HPA vs Rollouts)</td><td>Bajo</td><td><span class="tag tag-ok">Bajo</span></td><td><span class="tag tag-warn">Medio</span></td></tr>
+        <tr><td>Scale-down prematuro de pods canary</td><td>Medio</td><td><span class="tag tag-ok">Bajo</span></td><td><span class="tag tag-warn">Alto</span></td></tr>
+        <tr><td>Métricas de análisis distorsionadas</td><td>Medio</td><td><span class="tag tag-warn">Medio</span></td><td><span class="tag tag-warn">Medio</span></td></tr>
+        <tr><td>Race condition en abort + scale-down</td><td>Bajo</td><td><span class="tag tag-ok">Bajo</span></td><td><span class="tag tag-ok">Bajo</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Configuración Recomendada</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <div class="diagram">spec:
+  replicas: null              # HPA controla el conteo de réplicas
+  strategy:
+    canary:
+      maxSurge: "20%"         # Limita pods extra durante rollout
+      maxUnavailable: 0        # No perder pods stable
+      scaleDownDelaySeconds: 30  # Proteger scale-down post-rollout
+      steps:
+      - setWeight: 10
+      - pause: {duration: 60s}  # Suficiente para que HPA se estabilice
+      trafficRouting:
+        istio:
+          virtualService:
+            name: canary-demo   # Istio controla el tráfico</div>
+  </div>
+
+  <h3>Mejores Prácticas</h3>
+  <div class="grid grid-2">
+    <div class="card card-success">
+      <h3>✅ Hacer</h3>
+      <ul>
+        <li>Usar <code>spec.replicas: null</code> para que HPA controle réplicas</li>
+        <li>Pausas ≥60s entre steps para estabilización del HPA</li>
+        <li>Usar Istio para desacoplar escalamiento de distribución de tráfico</li>
+        <li>Configurar <code>scaleDownDelaySeconds</code> para evitar scale-down prematuro</li>
+      </ul>
+    </div>
+    <div class="card card-danger">
+      <h3>❌ Evitar</h3>
+      <ul>
+        <li>Definir <code>spec.replicas</code> fijo cuando HPA está activo (conflicto)</li>
+        <li>Canary sin Istio con HPA agresivo (distorsiona tráfico)</li>
+        <li>Pausas cortas (&lt;30s) que no dan tiempo al HPA</li>
+        <li>Ignorar métricas de HPA durante analysis runs</li>
+      </ul>
+    </div>
   </div>
 </section>
 
