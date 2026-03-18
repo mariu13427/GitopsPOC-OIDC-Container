@@ -3305,3 +3305,274 @@ La inversión en progressive delivery se justifica, pero requiere madurez operac
 
 ---
 
+
+## Integración Argo Rollouts con Argo CD: Rollback, Promote y Abort
+
+### Cómo Trabaja Argo CD con Argo Rollouts
+
+Argo CD y Argo Rollouts cumplen funciones complementarias en el flujo GitOps:
+
+- **Argo CD**: Motor GitOps que sincroniza el estado declarativo de Git con el cluster. Es responsable de detectar cambios en el repositorio y aplicar los manifiestos (incluyendo el recurso Rollout).
+- **Argo Rollouts**: Controlador que gestiona la progresión del despliegue una vez que Argo CD aplica el recurso Rollout. Controla los ReplicaSets, los pesos de tráfico en Istio y la ejecución de análisis.
+
+#### Flujo con Auto-Sync Habilitado
+
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────────────┐
+│  Git Push    │────▶│   Argo CD    │────▶│   Argo Rollouts      │
+│ (nueva       │     │  (detecta    │     │  (inicia progresión  │
+│  imagen)     │     │   cambio,    │     │   canary/blue-green) │
+│              │     │   sync auto) │     │                      │
+└──────────────┘     └──────────────┘     └──────────────────────┘
+                                                    │
+                                          ┌─────────┴─────────┐
+                                          │                   │
+                                    ┌─────▼─────┐     ┌──────▼──────┐
+                                    │ Métricas  │     │  Métricas   │
+                                    │   OK ✅   │     │  Malas ❌   │
+                                    │           │     │             │
+                                    │ Progresa  │     │   Abort     │
+                                    │ al 100%   │     │ automático  │
+                                    └───────────┘     └─────────────┘
+```
+
+1. **Push a Git**: El desarrollador actualiza el tag de imagen en el Rollout manifest
+2. **Argo CD Sync**: Detecta el cambio y aplica el nuevo Rollout al cluster automáticamente
+3. **Argo Rollouts toma el control**: Inicia la progresión canary (10% → 25% → 50% → 75% → 100%)
+4. **Argo CD permanece tranquilo**: Durante la progresión, ArgoCD ve el recurso como "Synced" porque compara el `.spec` del Rollout contra Git, no el `.status`. Los cambios en pods, ReplicaSets y pesos del VirtualService son gestionados por Rollouts y no generan drift
+
+**Requisito importante**: Para que ArgoCD entienda correctamente el estado de los Rollouts, se debe instalar la extensión de Argo Rollouts en ArgoCD. Sin ella, ArgoCD puede reportar estados incorrectos.
+
+---
+
+### Operaciones de Control: Promote, Promote Full y Abort
+
+#### Promote — Avanza al Siguiente Paso
+
+El comando `promote` avanza la progresión del rollout un paso. Si el rollout está pausado (por una pausa temporal o manual), promote salta esa pausa y continúa al siguiente step.
+
+**Comportamiento**:
+- Solo avanza un paso a la vez
+- Si el siguiente paso es otra pausa, se detiene ahí
+- No modifica el spec en Git (no genera drift con ArgoCD)
+
+**Ejemplo con la demo canary-demo**:
+```bash
+# El rollout está pausado en el paso de 10%
+kubectl argo rollouts promote canary-demo -n canary-demo
+
+# Resultado: avanza a setWeight 25% → se detiene en la siguiente pausa
+```
+
+**Diagrama de progresión con promote**:
+```
+setWeight 10% → [PAUSED] → promote → setWeight 25% → [PAUSED] → promote → setWeight 50% → ...
+```
+
+**Cuándo usar**: Cuando quieres avanzar paso a paso con control manual, validando métricas en cada etapa antes de continuar.
+
+---
+
+#### Promote Full — Salta Todos los Pasos Restantes
+
+El comando `promote --full` completa el rollout inmediatamente, saltando todos los pasos restantes de la progresión.
+
+**Comportamiento**:
+- Escala la versión canary a todas las réplicas (100% tráfico)
+- Escala la versión stable anterior a 0
+- La versión canary se convierte en la nueva stable
+- El rollout queda en estado "Healthy"
+- No modifica el spec en Git
+
+**Ejemplo**:
+```bash
+# El rollout está en 25% canary, quieres ir directo al 100%
+kubectl argo rollouts promote --full canary-demo -n canary-demo
+
+# Resultado: salta 50%, 75% y va directo a 100%. Rollout completado.
+```
+
+**Diagrama**:
+```
+setWeight 10% → [PAUSED@25%] → promote --full → 100% ✅ (Healthy)
+```
+
+**Cuándo usar**: Cuando ya validaste que la versión canary es estable y quieres acelerar el despliegue sin esperar todos los pasos intermedios. Útil en ambientes de desarrollo o staging.
+
+---
+
+#### Abort — Cancela y Regresa al Stable
+
+El comando `abort` detiene la progresión del rollout y devuelve todo el tráfico a la versión stable.
+
+**Comportamiento**:
+- Pone el peso del canary a 0%
+- Pone el peso del stable a 100%
+- Escala los pods canary a 0
+- El rollout queda en estado **"Degraded"**
+- Los pods de la versión canary se eliminan
+- La versión stable sigue corriendo sin afectación
+- **No modifica el spec en Git**
+
+**Ejemplo**:
+```bash
+# El rollout está en 50% canary y detectas problemas
+kubectl argo rollouts abort canary-demo -n canary-demo
+
+# Resultado: tráfico regresa a 100% stable, pods canary eliminados
+```
+
+**Diagrama**:
+```
+setWeight 50% → abort → 0% canary / 100% stable (Degraded)
+```
+
+**Después del abort**: El rollout queda en estado "Degraded" hasta que:
+- Se haga un nuevo despliegue (cambio de imagen en Git)
+- Se ejecute `kubectl argo rollouts retry canary-demo -n canary-demo`
+
+**Cuándo usar**: Cuando las métricas indican degradación y necesitas proteger a los usuarios inmediatamente. Es la operación de emergencia.
+
+---
+
+### Tabla Comparativa de Operaciones
+
+| Operación | Efecto | Estado Final | Modifica Git | Velocidad |
+|-----------|--------|-------------|-------------|-----------|
+| **promote** | Avanza 1 paso | Progressing/Paused | No | Gradual |
+| **promote --full** | Completa rollout | Healthy | No | Inmediato |
+| **abort** | Cancela, regresa a stable | Degraded | No | Inmediato |
+| **undo** | Revierte spec a revisión anterior | Progressing | ⚠️ Sí (drift) | Inmediato |
+| **retry** | Reintenta rollout degraded | Progressing | No | Gradual |
+
+---
+
+### Rollback: Argo Rollouts vs Argo CD
+
+#### ⚠️ Por Qué NO Usar `argo rollouts undo` con ArgoCD
+
+El comando `undo` de Argo Rollouts modifica el `.spec` del Rollout directamente en el cluster, revirtiendo a una revisión anterior. Esto crea un problema fundamental con GitOps:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    PROBLEMA CON UNDO                     │
+│                                                          │
+│  Git dice:     imagen: app:v2.0.0  (versión nueva)     │
+│  Cluster dice: imagen: app:v1.0.0  (después del undo)  │
+│                                                          │
+│  ArgoCD detecta: OutOfSync ⚠️                           │
+│                                                          │
+│  Si auto-sync está habilitado:                          │
+│  → ArgoCD re-aplica v2.0.0 (la versión mala) 💥        │
+│  → Se crea un loop: undo → sync → undo → sync...       │
+└─────────────────────────────────────────────────────────┘
+```
+
+#### ✅ Flujo Correcto de Rollback con GitOps
+
+El rollback debe hacerse a través de Git para mantener la consistencia GitOps:
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│                  FLUJO CORRECTO DE ROLLBACK                       │
+│                                                                    │
+│  1. Argo Rollouts detecta métricas malas                          │
+│     └─▶ Ejecuta ABORT automático (tráfico regresa a stable)      │
+│                                                                    │
+│  2. El equipo investiga el problema                               │
+│     └─▶ Revisa logs, métricas, dashboards                        │
+│                                                                    │
+│  3. Revertir en Git (git revert del commit con la imagen mala)   │
+│     └─▶ git revert HEAD && git push                              │
+│                                                                    │
+│  4. ArgoCD detecta el cambio en Git                               │
+│     └─▶ Sincroniza automáticamente                                │
+│                                                                    │
+│  5. Rollout spec vuelve a la versión anterior                     │
+│     └─▶ Git y cluster quedan consistentes ✅                      │
+│                                                                    │
+│  Resultado: Rollback limpio, GitOps respetado, sin drift          │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+#### Resumen de Estrategias de Rollback
+
+| Escenario | Acción Recomendada | Comando |
+|-----------|-------------------|---------|
+| **Emergencia inmediata** (durante canary) | Abort del rollout | `kubectl argo rollouts abort <name>` |
+| **Rollback automático** (métricas malas) | Configurar en AnalysisTemplate | Automático por Argo Rollouts |
+| **Rollback definitivo** | Revertir commit en Git | `git revert HEAD && git push` |
+| **Rollback rápido** (sin auto-sync) | Undo + sync manual después | `kubectl argo rollouts undo <name>` |
+
+#### Configuración Recomendada para Rollback Automático
+
+```yaml
+# En el Rollout, configurar análisis con rollback automático
+strategy:
+  canary:
+    steps:
+    - setWeight: 10
+    - pause: {duration: 30s}
+    - analysis:
+        templates:
+        - templateName: success-rate
+        args:
+        - name: service-name
+          value: canary-demo
+    - setWeight: 25
+    - pause: {duration: 30s}
+    - analysis:
+        templates:
+        - templateName: success-rate
+    # Si cualquier analysis falla → abort automático → tráfico regresa a stable
+```
+
+#### Mejores Prácticas para Rollback en Producción
+
+1. **Siempre usar abort, nunca undo** cuando ArgoCD tiene auto-sync habilitado
+2. **Configurar análisis automáticos** en cada paso del canary para detección temprana
+3. **Revertir en Git** después de un abort para mantener consistencia GitOps
+4. **Mantener backward compatibility** en todas las versiones para que el abort sea limpio
+5. **Documentar runbooks** con los pasos exactos de rollback para cada servicio
+6. **Probar rollbacks regularmente** en ambientes de staging antes de producción
+
+---
+
+### Comandos de Referencia Rápida
+
+```bash
+# Ver estado del rollout
+kubectl argo rollouts get rollout canary-demo -n canary-demo
+
+# Ver estado con watch (actualización en tiempo real)
+kubectl argo rollouts get rollout canary-demo -n canary-demo --watch
+
+# Promover al siguiente paso
+kubectl argo rollouts promote canary-demo -n canary-demo
+
+# Promover directo al 100%
+kubectl argo rollouts promote --full canary-demo -n canary-demo
+
+# Abortar rollout (regresa a stable)
+kubectl argo rollouts abort canary-demo -n canary-demo
+
+# Reintentar rollout degradado
+kubectl argo rollouts retry canary-demo -n canary-demo
+
+# Reiniciar pods del rollout
+kubectl argo rollouts restart canary-demo -n canary-demo
+
+# Ver historial de revisiones
+kubectl argo rollouts history canary-demo -n canary-demo
+
+# Abrir dashboard de Argo Rollouts
+kubectl argo rollouts dashboard --namespace canary-demo
+# Acceder en: http://localhost:3100/rollout/canary-demo
+
+# Cambiar imagen (trigger nuevo canary)
+kubectl argo rollouts set image canary-demo \
+  canary-demo=226633502530.dkr.ecr.us-east-1.amazonaws.com/canary-demo:v2.0.0 \
+  -n canary-demo
+```
+
+---

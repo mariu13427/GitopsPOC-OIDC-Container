@@ -43,14 +43,14 @@ spec:
     spec:
       containers:
       - name: canary-demo
-        image: 226633502530.dkr.ecr.us-east-1.amazonaws.com/canary-demo:v1.0.0
+        image: 226633502530.dkr.ecr.us-east-1.amazonaws.com/canary-demo:v1.0.1
         ports:
         - containerPort: 8080
           name: http
           protocol: TCP
         env:
         - name: APP_VERSION
-          value: "v1.0.0"
+          value: "v1.0.1"
         - name: FAILURE_RATE
           value: "0.0"
         - name: LATENCY_MS

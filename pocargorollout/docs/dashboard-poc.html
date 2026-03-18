@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PoC Argo Rollouts - Dashboard de Resultados</title>
+<style>
+  :root {
+    --primary: #6C5CE7;
+    --primary-light: #a29bfe;
+    --success: #00b894;
+    --warning: #fdcb6e;
+    --danger: #d63031;
+    --dark: #2d3436;
+    --gray: #636e72;
+    --light: #f5f6fa;
+    --card-bg: #ffffff;
+    --border: #dfe6e9;
+    --shadow: 0 4px 15px rgba(0,0,0,0.08);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--light); color: var(--dark); line-height: 1.6; }
+  .hero { background: linear-gradient(135deg, var(--primary), #0984e3); color: #fff; padding: 3rem 2rem; text-align: center; }
+  .hero h1 { font-size: 2.2rem; margin-bottom: .5rem; }
+  .hero p { font-size: 1.1rem; opacity: .9; max-width: 700px; margin: 0 auto; }
+  .hero .badge { display: inline-block; background: rgba(255,255,255,.2); padding: .3rem .8rem; border-radius: 20px; font-size: .85rem; margin-top: .8rem; }
+  nav { background: #fff; border-bottom: 1px solid var(--border); padding: .8rem 2rem; position: sticky; top: 0; z-index: 100; display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; }
+  nav a { text-decoration: none; color: var(--gray); font-size: .9rem; padding: .4rem .8rem; border-radius: 6px; transition: all .2s; }
+  nav a:hover, nav a.active { background: var(--primary); color: #fff; }
+  .container { max-width: 1200px; margin: 0 auto; padding: 2rem 1.5rem; }
+  section { margin-bottom: 3rem; scroll-margin-top: 60px; }
+  h2 { font-size: 1.6rem; color: var(--primary); margin-bottom: 1.2rem; padding-bottom: .5rem; border-bottom: 2px solid var(--primary-light); }
+  h3 { font-size: 1.15rem; color: var(--dark); margin: 1.2rem 0 .6rem; }
+  .grid { display: grid; gap: 1.2rem; }
+  .grid-2 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .grid-4 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .card { background: var(--card-bg); border-radius: 12px; padding: 1.5rem; box-shadow: var(--shadow); border: 1px solid var(--border); }
+  .card-accent { border-left: 4px solid var(--primary); }
+  .card-success { border-left: 4px solid var(--success); }
+  .card-warning { border-left: 4px solid var(--warning); }
+  .card-danger { border-left: 4px solid var(--danger); }
+  .card h3 { margin-top: 0; }
+  .metric-box { text-align: center; padding: 1.5rem; }
+  .metric-box .value { font-size: 2.4rem; font-weight: 700; color: var(--primary); }
+  .metric-box .label { font-size: .85rem; color: var(--gray); margin-top: .3rem; }
+  .metric-box.success .value { color: var(--success); }
+  .tag { display: inline-block; padding: .2rem .6rem; border-radius: 4px; font-size: .8rem; font-weight: 600; }
+  .tag-ok { background: #d4edda; color: #155724; }
+  .tag-warn { background: #fff3cd; color: #856404; }
+  .tag-info { background: #d1ecf1; color: #0c5460; }
+  table { width: 100%; border-collapse: collapse; margin: .8rem 0; font-size: .9rem; }
+  th, td { padding: .65rem .8rem; text-align: left; border-bottom: 1px solid var(--border); }
+  th { background: var(--light); font-weight: 600; color: var(--dark); position: sticky; top: 0; }
+  tr:hover { background: #f8f9ff; }
+  .flow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+  .flow-step { background: var(--primary); color: #fff; padding: .5rem 1rem; border-radius: 8px; font-size: .85rem; white-space: nowrap; }
+  .flow-arrow { color: var(--primary); font-weight: 700; font-size: 1.2rem; }
+  .stack-table td:first-child { font-weight: 600; }
+  .diagram { background: #1e272e; color: #d2dae2; padding: 1.2rem; border-radius: 10px; font-family: 'Courier New', monospace; font-size: .82rem; line-height: 1.5; overflow-x: auto; white-space: pre; }
+  .two-layer { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  .two-layer .layer { padding: 1.2rem; }
+  .two-layer .layer:first-child { background: #dfe6e9; border-radius: 10px 0 0 10px; }
+  .two-layer .layer:last-child { background: #ffeaa7; border-radius: 0 10px 10px 0; }
+  .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .pros li { color: #155724; }
+  .cons li { color: #721c24; }
+  ul { padding-left: 1.2rem; }
+  li { margin-bottom: .3rem; }
+  .footer { text-align: center; padding: 2rem; color: var(--gray); font-size: .85rem; border-top: 1px solid var(--border); margin-top: 2rem; }
+  @media (max-width: 768px) {
+    .hero h1 { font-size: 1.5rem; }
+    .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+    .two-layer { grid-template-columns: 1fr; }
+    .pros-cons { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <h1>🚀 PoC: Canary Deployment &amp; A/B Testing</h1>
+  <p>Argo Rollouts + Istio Service Mesh + Argo CD — Resultados y análisis de la Prueba de Concepto de Progressive Delivery</p>
+  <span class="badge">✅ PoC Completada — Recomendada para Adopción</span>
+</div>
+
+<nav>
+  <a href="#resumen" class="active">Resumen</a>
+  <a href="#resultados">Resultados</a>
+  <a href="#arquitectura">Arquitectura</a>
+  <a href="#escenarios">Escenarios</a>
+  <a href="#comparativas">Comparativas</a>
+  <a href="#fflags">Feature Flags vs Rollouts</a>
+  <a href="#desafios">Desafíos</a>
+  <a href="#adopcion">Plan de Adopción</a>
+</nav>
+
+<div class="container">
+
+<!-- RESUMEN EJECUTIVO -->
+<section id="resumen">
+  <h2>📋 Resumen Ejecutivo</h2>
+  <div class="card card-accent" style="margin-bottom:1.2rem;">
+    <p>Se desarrolló esta PoC para validar la viabilidad técnica y operativa de <strong>Canary Deployment</strong> y <strong>A/B Testing</strong> como estrategias de progressive delivery, utilizando Argo Rollouts integrado con Istio Service Mesh y Argo CD. La iniciativa se alinea con el KR de la plataforma orientado a garantizar despliegues resilientes y continuidad del servicio.</p>
+  </div>
+
+  <h3>Problema que Resuelve</h3>
+  <div class="grid grid-4" style="margin-bottom:1.2rem;">
+    <div class="card card-danger"><strong>Alto riesgo</strong><br>Todos los usuarios afectados simultáneamente ante problemas</div>
+    <div class="card card-danger"><strong>Sin validación</strong><br>No existe validación progresiva antes del rollout completo</div>
+    <div class="card card-danger"><strong>Rollback costoso</strong><br>Revertir afecta a toda la base de usuarios</div>
+    <div class="card card-danger"><strong>Sin comparación</strong><br>Imposible evaluar variantes funcionales en producción</div>
+  </div>
+
+  <h3>Estrategias Evaluadas</h3>
+  <div class="grid grid-3">
+    <div class="card card-success">
+      <h3>🐤 Canary Deployment</h3>
+      <p>Libera nueva versión a un subconjunto reducido (10%) y aumenta progresivamente según métricas técnicas. Reduce el blast radius ante fallos.</p>
+    </div>
+    <div class="card card-success">
+      <h3>🔬 A/B Testing</h3>
+      <p>Enruta tráfico simultáneamente hacia dos variantes para comparar comportamientos funcionales y métricas de negocio. Ambas coexisten para comparación estadística.</p>
+    </div>
+    <div class="card card-success">
+      <h3>🔵 Blue-Green</h3>
+      <p>Cambio completo de entorno con preview disponible para testing interno antes del switch, con rollback instantáneo disponible.</p>
+    </div>
+  </div>
+</section>
+
+<!-- RESULTADOS -->
+<section id="resultados">
+  <h2>📊 Resultados de la PoC</h2>
+  <div class="grid grid-4" style="margin-bottom:1.5rem;">
+    <div class="card metric-box success"><div class="value">90%</div><div class="label">Reducción de usuarios afectados por bugs</div></div>
+    <div class="card metric-box success"><div class="value">&lt;30s</div><div class="label">Tiempo de rollback automático</div></div>
+    <div class="card metric-box success"><div class="value">100%</div><div class="label">Uptime durante rollouts</div></div>
+    <div class="card metric-box success"><div class="value">100%</div><div class="label">Detección de degradación</div></div>
+  </div>
+
+  <h3>Métricas de Éxito</h3>
+  <div class="card">
+    <table>
+      <thead><tr><th>Métrica</th><th>Objetivo</th><th>Resultado</th><th>Estado</th></tr></thead>
+      <tbody>
+        <tr><td>Blast Radius Reduction</td><td>&lt; 10% usuarios afectados</td><td>10% en primer step</td><td><span class="tag tag-ok">✅ Logrado</span></td></tr>
+        <tr><td>Rollback Time</td><td>&lt; 2 minutos</td><td>~30 segundos automático</td><td><span class="tag tag-ok">✅ Logrado</span></td></tr>
+        <tr><td>Zero Downtime</td><td>100% uptime durante rollout</td><td>100% uptime</td><td><span class="tag tag-ok">✅ Logrado</span></td></tr>
+        <tr><td>Analysis Accuracy</td><td>Detección de degradación</td><td>100% de casos detectados</td><td><span class="tag tag-ok">✅ Logrado</span></td></tr>
+        <tr><td>Automation Level</td><td>Mínima intervención manual</td><td>Totalmente automatizado</td><td><span class="tag tag-ok">✅ Logrado</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 style="margin-top:1.5rem;">Beneficios Cualitativos</h3>
+  <div class="grid grid-2">
+    <div class="card card-success">
+      <ul>
+        <li>Mayor confianza de equipos en proceso de despliegue</li>
+        <li>Cultura de experimentación habilitada</li>
+      </ul>
+    </div>
+    <div class="card card-success">
+      <ul>
+        <li>Reducción de estrés en deployments a producción</li>
+        <li>Mejora continua basada en métricas objetivas</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ARQUITECTURA -->
+<section id="arquitectura">
+  <h2>🏗️ Arquitectura de la Solución</h2>
+
+  <h3>Stack Tecnológico</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table class="stack-table">
+      <thead><tr><th>Componente</th><th>Tecnología</th><th>Propósito</th></tr></thead>
+      <tbody>
+        <tr><td>Orquestación</td><td>Kubernetes (EKS)</td><td>Plataforma de contenedores</td></tr>
+        <tr><td>GitOps</td><td>Argo CD</td><td>Continuous Deployment</td></tr>
+        <tr><td>Progressive Delivery</td><td>Argo Rollouts v1.7.2</td><td>Canary / Blue-Green / A/B Testing</td></tr>
+        <tr><td>Service Mesh</td><td>Istio</td><td>Traffic Management</td></tr>
+        <tr><td>Métricas</td><td>Prometheus + Thanos</td><td>Recolección y queries federadas</td></tr>
+        <tr><td>Visualización</td><td>Grafana + Kiali</td><td>Dashboards y service mesh visualization</td></tr>
+        <tr><td>Aplicaciones Demo</td><td>Python / Flask</td><td>Servicios de demostración</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Diagrama de Arquitectura</h3>
+  <div class="diagram">┌─────────────────────────────────────────────────────────────────┐
+│                         GitOps Repository                        │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
+│  │   Rollout    │  │  Analysis    │  │    Istio     │          │
+│  │  Manifests   │  │  Templates   │  │   Configs    │          │
+│  └──────────────┘  └──────────────┘  └──────────────┘          │
+└────────────────────────────┬────────────────────────────────────┘
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                          Argo CD (GitOps Controller)             │
+└────────────────────────────┬────────────────────────────────────┘
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      EKS Kubernetes Cluster                      │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │  Argo Rollouts Controller                                │   │
+│  │  Rollout Resources │ Analysis Runs │ Experiment Resources│   │
+│  └──────────────────────────────────────────────────────────┘   │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │  Istio Service Mesh                                      │   │
+│  │  VirtualService (Traffic Splitting) │ DestinationRule    │   │
+│  └──────────────────────────────────────────────────────────┘   │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │  Demo Apps: Canary App │ Blue-Green App │ A/B Test App   │   │
+│  └──────────────────────────────────────────────────────────┘   │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │  Monitoring: Prometheus/Thanos │ Grafana │ Kiali         │   │
+│  └──────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘</div>
+
+  <h3>Flujo de Despliegue Canary</h3>
+  <div class="flow">
+    <span class="flow-step">1. Commit a Git</span><span class="flow-arrow">→</span>
+    <span class="flow-step">2. Argo CD Sync</span><span class="flow-arrow">→</span>
+    <span class="flow-step">3. Nuevo ReplicaSet</span><span class="flow-arrow">→</span>
+    <span class="flow-step">4. Istio 10% canary</span><span class="flow-arrow">→</span>
+    <span class="flow-step">5. Analysis Prometheus</span><span class="flow-arrow">→</span>
+    <span class="flow-step">6. Métricas OK?</span><span class="flow-arrow">→</span>
+    <span class="flow-step">7. 25%→50%→75%→100%</span>
+  </div>
+
+  <h3>Componentes Implementados</h3>
+  <div class="grid grid-3">
+    <div class="card card-accent">
+      <h3>🎛️ Controlador</h3>
+      <p>Namespace dedicado, CRDs, RBAC, ServiceMonitor, scripts de instalación y validación.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>🐤 App Canary</h3>
+      <p>Flask con health checks, métricas Prometheus, inyección de fallos y estrategia canary de 10 pasos.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>🔬 App A/B Testing</h3>
+      <p>Dos variantes (control vs treatment) con métricas de conversión, CTR, tiempo en página y revenue.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>📈 Analysis Templates</h3>
+      <p>Validación automatizada de success rate, error rate, latencia p95/p99 contra Prometheus y Thanos.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>⎈ Helm Charts</h3>
+      <p>Templates reutilizables para adopción enterprise-wide con estrategia configurable por entorno.</p>
+    </div>
+    <div class="card card-accent">
+      <h3>🌐 Configs Istio</h3>
+      <p>VirtualService, DestinationRule, Gateway y header-based routing para traffic splitting.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ESCENARIOS EVALUADOS -->
+<section id="escenarios">
+  <h2>🧪 Escenarios Evaluados</h2>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Escenario</th><th>Descripción</th><th>Resultado</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="tag tag-ok">Canary Exitoso</span></td>
+          <td>Progresión automática 10% → 100% con métricas saludables. Versión v2.0.0 con 0% failure rate.</td>
+          <td>✅ Rollout completo sin intervención manual</td>
+        </tr>
+        <tr>
+          <td><span class="tag tag-warn">Canary + Rollback</span></td>
+          <td>Versión canary con 15% error rate simulado. Analysis detecta degradación y ejecuta rollback.</td>
+          <td>✅ Rollback automático, 90% usuarios no afectados</td>
+        </tr>
+        <tr>
+          <td><span class="tag tag-info">Canary + Pausa Manual</span></td>
+          <td>Aprobación manual requerida al 50% de tráfico. Operador valida en Grafana antes de continuar.</td>
+          <td>✅ Control manual en punto crítico</td>
+        </tr>
+        <tr>
+          <td><span class="tag tag-info">A/B Testing</span></td>
+          <td>Comparación 50/50 de dos variantes de producto. Variante B: +52% conversión vs control.</td>
+          <td>✅ Decisión basada en datos reales de producción</td>
+        </tr>
+        <tr>
+          <td><span class="tag tag-ok">Blue-Green</span></td>
+          <td>Cambio completo de entorno con pre-promotion analysis. Preview service para testing interno.</td>
+          <td>✅ Zero-downtime con rollback instantáneo</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Detalle: Canary con Rollback Automático</h3>
+  <div class="grid grid-2">
+    <div class="card card-warning">
+      <h3>⚠️ Condiciones del Test</h3>
+      <ul>
+        <li>Versión stable: v1.0.0 (healthy)</li>
+        <li>Versión canary: v2.0.0 (con bugs simulados)</li>
+        <li>Failure rate canary: 15%</li>
+        <li>Latencia canary: 800ms</li>
+      </ul>
+    </div>
+    <div class="card card-success">
+      <h3>✅ Resultado</h3>
+      <ul>
+        <li>Analysis detectó success rate 85% (&lt; 90% threshold)</li>
+        <li>Analysis marcó como FAILED</li>
+        <li>Rollback automático ejecutado en ~30s</li>
+        <li>Tráfico volvió 100% a stable v1.0.0</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Detalle: A/B Testing para Optimización</h3>
+  <div class="card">
+    <table>
+      <thead><tr><th>Métrica</th><th>Variante A (Control)</th><th>Variante B (Treatment)</th><th>Diferencia</th></tr></thead>
+      <tbody>
+        <tr><td>Conversion Rate</td><td>2.5%</td><td>3.8%</td><td style="color:var(--success);">+52%</td></tr>
+        <tr><td>Revenue / Visitor</td><td>$15</td><td>$22</td><td style="color:var(--success);">+47%</td></tr>
+        <tr><td>Click-through Rate</td><td>Baseline</td><td>Mejorado</td><td style="color:var(--success);">↑</td></tr>
+        <tr><td>Decisión</td><td colspan="3"><span class="tag tag-ok">Variante B es ganadora → Rollout como nueva versión stable</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- COMPARATIVAS -->
+<section id="comparativas">
+  <h2>⚖️ Comparativas: Argo Rollouts vs Flagger &amp; Traffic Splitting</h2>
+
+  <h3>Argo Rollouts vs Flagger</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Dimensión</th><th>Argo Rollouts</th><th>Flagger</th></tr></thead>
+      <tbody>
+        <tr><td>Recurso principal</td><td>Rollout (CRD, reemplaza Deployment)</td><td>Canary (CRD, observa Deployment existente)</td></tr>
+        <tr><td>Canary</td><td>✅ Steps explícitos</td><td>✅ Incremento automático</td></tr>
+        <tr><td>Blue-Green</td><td>✅ Nativa con preview</td><td>✅ Nativa</td></tr>
+        <tr><td>A/B Testing</td><td>✅ Experiment CRD</td><td>✅ Header-based routing</td></tr>
+        <tr><td>Mirroring</td><td>❌ No nativo</td><td>✅ Soportado</td></tr>
+        <tr><td>UI / Dashboard</td><td>✅ Web + kubectl plugin</td><td>❌ No tiene UI propia</td></tr>
+        <tr><td>Integración GitOps</td><td>✅ Nativa con Argo CD</td><td>✅ Nativa con Flux CD</td></tr>
+        <tr><td>Análisis de métricas</td><td>✅ AnalysisTemplate CRD + zona gris</td><td>✅ MetricTemplate integrado</td></tr>
+        <tr><td>Webhooks</td><td>❌ No nativo</td><td>✅ Nativos (pre/post rollout)</td></tr>
+        <tr><td>Compatibilidad HPA</td><td>HPA apunta al Rollout</td><td>HPA apunta al Deployment (más natural)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card card-success" style="margin-bottom:1.5rem;">
+    <h3>🏆 Recomendación: Argo Rollouts</h3>
+    <p>Para la plataforma actual con Argo CD + Istio + Prometheus/Thanos, Argo Rollouts es la extensión natural. La integración nativa con el ecosistema Argo, el dashboard web, el control granular de steps y el historial de revisiones lo hacen la opción recomendada para escala enterprise (1000+ apps).</p>
+  </div>
+
+  <h3>Mecanismos de Traffic Splitting: Canary</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Aspecto</th><th>Solo Réplicas</th><th>Solo Istio</th><th>Argo Rollouts + Istio</th></tr></thead>
+      <tbody>
+        <tr><td>Precisión Traffic Split</td><td>❌ Aproximada</td><td>✅ Exacta</td><td>✅ Exacta</td></tr>
+        <tr><td>Progresión de Tráfico</td><td>✅ Automática</td><td>❌ Manual</td><td>✅ Automática</td></tr>
+        <tr><td>Análisis de Métricas</td><td>✅ Automatizado</td><td>❌ Manual</td><td>✅ Automatizado</td></tr>
+        <tr><td>Rollback Automático</td><td>✅ Basado en métricas</td><td>❌ Manual</td><td>✅ Basado en métricas</td></tr>
+        <tr><td>Routing por Headers</td><td>❌ No</td><td>✅ Sí</td><td>✅ Sí</td></tr>
+        <tr><td>Gestión ReplicaSets</td><td>✅ Automática</td><td>❌ Manual (2 Deployments)</td><td>✅ Automática</td></tr>
+        <tr><td>Riesgo Error Humano</td><td>Bajo</td><td>🔴 Alto</td><td>Bajo</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Mecanismos de Traffic Splitting: Blue-Green</h3>
+  <div class="card">
+    <table>
+      <thead><tr><th>Aspecto</th><th>Solo Réplicas</th><th>Solo Istio</th><th>Argo Rollouts + Istio</th></tr></thead>
+      <tbody>
+        <tr><td>Switch de tráfico</td><td>❌ Manual</td><td>❌ Manual</td><td>✅ Automático</td></tr>
+        <tr><td>Preview service</td><td>❌ No</td><td>🟡 Manual</td><td>✅ Automático</td></tr>
+        <tr><td>Pre-promotion analysis</td><td>❌ No</td><td>❌ No</td><td>✅ Automatizado</td></tr>
+        <tr><td>Período de gracia</td><td>❌ Manual</td><td>❌ Manual</td><td>✅ scaleDownDelaySeconds</td></tr>
+        <tr><td>Cleanup automático</td><td>❌ Manual</td><td>❌ Manual</td><td>✅ Automático</td></tr>
+        <tr><td>Riesgo Error Humano</td><td>🔴 Alto</td><td>🔴 Alto</td><td>Bajo</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- FEATURE FLAGS VS ROLLOUTS -->
+<section id="fflags">
+  <h2>🏁 Feature Flags (Unleash) vs Argo Rollouts</h2>
+
+  <div class="card card-accent" style="margin-bottom:1.2rem;">
+    <p>Feature Flags y Argo Rollouts son herramientas <strong>complementarias, no competidoras</strong>. Operan en capas completamente distintas del stack: Argo Rollouts controla <em>qué versión del binario</em> recibe tráfico (capa de red), mientras que Feature Flags controlan <em>qué funcionalidad</em> se ejecuta dentro de la misma versión (capa de aplicación).</p>
+  </div>
+
+  <div class="two-layer" style="margin-bottom:1.5rem;">
+    <div class="layer">
+      <h3 style="margin-top:0;">🌐 Capa de Infraestructura</h3>
+      <p><strong>Argo Rollouts + Istio</strong></p>
+      <ul>
+        <li>Controla a qué VERSIÓN del binario va el request</li>
+        <li>Traffic splitting a nivel de red</li>
+        <li>Decisión antes de que el request llegue a la app</li>
+        <li>Ownership: Platform Engineering / SRE</li>
+      </ul>
+    </div>
+    <div class="layer">
+      <h3 style="margin-top:0;">💻 Capa de Aplicación</h3>
+      <p><strong>Feature Flags (Unleash fork)</strong></p>
+      <ul>
+        <li>Controla qué FUNCIONALIDAD se ejecuta dentro de la misma versión</li>
+        <li>Condicionales en código (if/else con SDK)</li>
+        <li>Decisión dentro de la app, en runtime</li>
+        <li>Ownership: Equipos de Desarrollo / Producto</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Tabla Comparativa</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Dimensión</th><th>Feature Flags (Unleash)</th><th>Argo Rollouts</th></tr></thead>
+      <tbody>
+        <tr><td>Qué controla</td><td>Funcionalidades dentro de una versión</td><td>Qué versión del binario recibe tráfico</td></tr>
+        <tr><td>Granularidad de usuario</td><td>Muy alta (userId, segmento, región)</td><td>Baja (% aleatorio de requests)</td></tr>
+        <tr><td>Requiere cambio de código</td><td>Sí (agregar if/else con SDK)</td><td>No (solo cambiar imagen)</td></tr>
+        <tr><td>Velocidad de activación</td><td>Instantánea (toggle en UI)</td><td>Progresiva (minutos a horas)</td></tr>
+        <tr><td>Velocidad de rollback</td><td>Instantánea (desactivar flag)</td><td>Segundos-minutos</td></tr>
+        <tr><td>Análisis automatizado</td><td>No nativo</td><td>Sí (Analysis Templates)</td></tr>
+        <tr><td>Deuda técnica</td><td>Alta (flags acumuladas)</td><td>Baja (no modifica código)</td></tr>
+        <tr><td>Quién lo gestiona</td><td>Desarrolladores / Producto</td><td>Platform Engineering / DevOps</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Matriz de Decisión</h3>
+  <div class="card" style="margin-bottom:1.2rem;">
+    <table>
+      <thead><tr><th>Escenario</th><th>Argo Rollouts</th><th>Feature Flags</th><th>Ambos</th></tr></thead>
+      <tbody>
+        <tr><td>Nueva versión con múltiples cambios</td><td>✅</td><td>❌</td><td>✅</td></tr>
+        <tr><td>Nueva feature de negocio</td><td>❌</td><td>✅</td><td>✅</td></tr>
+        <tr><td>Migración de runtime/framework</td><td>✅</td><td>❌</td><td>❌</td></tr>
+        <tr><td>A/B testing de producto</td><td>❌</td><td>✅</td><td>❌</td></tr>
+        <tr><td>Kill switch de emergencia</td><td>❌</td><td>✅</td><td>❌</td></tr>
+        <tr><td>Validación de performance</td><td>✅</td><td>❌</td><td>❌</td></tr>
+        <tr><td>Release de feature compleja</td><td>❌</td><td>❌</td><td>✅</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>🏆 Recomendación: Estrategia de Dos Capas</h3>
+  <div class="card card-success">
+    <p>Usar ambas herramientas en conjunto para máxima protección:</p>
+    <div class="flow" style="margin:.8rem 0;">
+      <span class="flow-step">1. Desarrollo con Feature Flag OFF</span><span class="flow-arrow">→</span>
+      <span class="flow-step">2. Build imagen v3.6.0</span><span class="flow-arrow">→</span>
+      <span class="flow-step">3. Canary Deploy (Argo Rollouts)</span><span class="flow-arrow">→</span>
+      <span class="flow-step">4. Validar métricas técnicas</span><span class="flow-arrow">→</span>
+      <span class="flow-step">5. 100% pods v3.6.0</span><span class="flow-arrow">→</span>
+      <span class="flow-step">6. Activar Flag gradualmente (Unleash)</span><span class="flow-arrow">→</span>
+      <span class="flow-step">7. Cleanup flag</span>
+    </div>
+    <p style="margin-top:.5rem;font-size:.9rem;color:var(--gray);">Argo Rollouts valida que el binario es estable → Feature Flags valida que la funcionalidad es correcta. Dos capas de protección independientes.</p>
+  </div>
+</section>
+
+<!-- DESAFÍOS -->
+<section id="desafios">
+  <h2>⚠️ Desafíos Críticos y Mitigaciones</h2>
+
+  <div class="grid grid-2">
+    <div class="card card-danger">
+      <h3>🔴 Umbrales Incorrectos</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>False positives (rollback innecesario) o false negatives (degradación no detectada) por umbrales mal configurados.</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Baseline de métricas 7-30 días, zona gris entre success/failure, múltiples métricas complementarias, ajuste por entorno.</p>
+    </div>
+    <div class="card card-danger">
+      <h3>🔴 Métricas Insuficientes</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>Bugs funcionales no detectados porque métricas técnicas están OK pero funcionalidad está rota.</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Pirámide de métricas (infra + app + negocio), synthetic monitoring, comparación canary vs stable en tiempo real.</p>
+    </div>
+    <div class="card card-danger">
+      <h3>🔴 Correlación de Métricas</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>Errores de dependencias externas atribuidos incorrectamente a la versión canary.</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Métricas de dependencias externas, comparación directa canary vs stable, análisis de correlación temporal.</p>
+    </div>
+    <div class="card card-danger">
+      <h3>🔴 Config Istio Incorrecta</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>Subsets, labels o VirtualService mal configurados causan traffic splitting incorrecto.</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Validación pre-deploy, naming conventions estrictas, Helm charts con validación, verificación post-deploy.</p>
+    </div>
+    <div class="card card-danger">
+      <h3>🔴 Rollback Incompleto</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>Rollback revierte pods pero no datos/estado (ej: cambios de schema de DB).</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Backward compatibility obligatoria, migraciones de DB separadas, feature flags para cambios de schema.</p>
+    </div>
+    <div class="card card-danger">
+      <h3>🔴 Dependencia de Monitoreo</h3>
+      <p><strong>Severidad: Alta</strong></p>
+      <p>Si Prometheus/Thanos no están disponibles, las decisiones automatizadas no pueden ejecutarse.</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Stack de monitoreo en alta disponibilidad, fallbacks, manual override disponible.</p>
+    </div>
+    <div class="card card-warning">
+      <h3>🟡 Tamaño de Muestra</h3>
+      <p><strong>Severidad: Media</strong></p>
+      <p>Decisiones con pocas requests pueden llevar a conclusiones erróneas (mínimo ~400 requests para detectar 5% error rate).</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Duración dinámica basada en tráfico, mínimo de requests configurable, múltiples mediciones.</p>
+    </div>
+    <div class="card card-warning">
+      <h3>🟡 Latencia en Detección</h3>
+      <p><strong>Severidad: Media</strong></p>
+      <p>~5 minutos entre ocurrencia del problema y detección (scraping + query window + analysis).</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Intervalos reducidos, análisis en paralelo con ventanas cortas/largas, circuit breakers, health checks agresivos.</p>
+    </div>
+    <div class="card card-warning">
+      <h3>🟡 Overhead de Recursos</h3>
+      <p><strong>Severidad: Media</strong></p>
+      <p>Durante rollout, múltiples ReplicaSets coexisten (~150% de recursos normales).</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Cluster autoscaling, maxSurge configurado, PriorityClass, evitar rollouts simultáneos.</p>
+    </div>
+    <div class="card card-warning">
+      <h3>🟡 Sesgo en A/B Testing</h3>
+      <p><strong>Severidad: Media</strong></p>
+      <p>División de tráfico no aleatoria causa resultados no representativos (sesgo geográfico, temporal).</p>
+      <p style="margin-top:.5rem;font-size:.85rem;"><strong>Mitigación:</strong> Randomización verdadera, stratified sampling, duración suficiente del experimento.</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:1.5rem;">Lecciones Aprendidas</h3>
+  <div class="pros-cons">
+    <div class="card card-success">
+      <h3>✅ Aspectos Positivos</h3>
+      <ul class="pros">
+        <li>Canary limita impacto de bugs a subconjunto pequeño</li>
+        <li>A/B testing elimina decisiones basadas en suposiciones</li>
+        <li>Integración natural con stack GitOps existente</li>
+        <li>Curva de aprendizaje moderada para equipos con experiencia K8s</li>
+      </ul>
+    </div>
+    <div class="card card-warning">
+      <h3>⚠️ Aspectos a Mejorar</h3>
+      <ul class="cons">
+        <li>Configuración inicial requiere conocimiento profundo de K8s + Istio + Argo</li>
+        <li>Analysis templates necesitan ajuste fino de umbrales por aplicación</li>
+        <li>Calidad de decisiones depende directamente de calidad de métricas</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- PLAN DE ADOPCIÓN -->
+<section id="adopcion">
+  <h2>📅 Plan de Adopción Recomendado</h2>
+
+  <div class="grid grid-3" style="margin-bottom:1.5rem;">
+    <div class="card card-accent">
+      <h3>🔹 Fase 1: Consolidación</h3>
+      <p style="font-size:.85rem;color:var(--gray);margin-bottom:.5rem;">Corto Plazo</p>
+      <ul>
+        <li>Completar dashboards Grafana para rollouts</li>
+        <li>Documentar runbooks de troubleshooting</li>
+        <li>Crear templates Backstage para apps con Argo Rollouts</li>
+        <li>Capacitar equipos de desarrollo en uso básico</li>
+      </ul>
+    </div>
+    <div class="card card-accent">
+      <h3>🔸 Fase 2: Expansión</h3>
+      <p style="font-size:.85rem;color:var(--gray);margin-bottom:.5rem;">Mediano Plazo</p>
+      <ul>
+        <li>Desplegar en aplicaciones piloto de producción</li>
+        <li>Integrar con pipelines CI/CD existentes</li>
+        <li>Implementar análisis avanzados (ML-based anomaly detection)</li>
+        <li>Crear biblioteca de analysis templates por tipo de app</li>
+      </ul>
+    </div>
+    <div class="card card-accent">
+      <h3>🔷 Fase 3: Adopción Masiva</h3>
+      <p style="font-size:.85rem;color:var(--gray);margin-bottom:.5rem;">Largo Plazo</p>
+      <ul>
+        <li>Rollout a todas las aplicaciones de la plataforma</li>
+        <li>Automatización completa de decisiones de rollout</li>
+        <li>Integración con incident management</li>
+        <li>Métricas de negocio en todos los despliegues</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Recomendación Final</h3>
+  <div class="card card-success" style="margin-bottom:1.2rem;">
+    <h3 style="color:var(--success);">✅ Se recomienda proceder con la adopción de Argo Rollouts en la plataforma</h3>
+    <div class="grid grid-2" style="margin-top:.8rem;">
+      <div>
+        <p style="font-size:.9rem;"><strong>Consideraciones clave:</strong></p>
+        <ul style="font-size:.9rem;">
+          <li>Invertir 2-4 semanas en baseline de métricas antes de rollouts automatizados</li>
+          <li>Empezar conservador: micro-canary (1%) y análisis estricto</li>
+          <li>Priorizar observabilidad: stack de monitoreo robusto y en HA</li>
+          <li>Backward compatibility como política obligatoria</li>
+          <li>Training continuo en capacitación y documentación</li>
+        </ul>
+      </div>
+      <div>
+        <p style="font-size:.9rem;"><strong>Justificación:</strong></p>
+        <ul style="font-size:.9rem;">
+          <li>90% reducción en usuarios afectados por bugs</li>
+          <li>&lt; 1 minuto tiempo de rollback automático</li>
+          <li>100% uptime durante rollouts</li>
+          <li>Decisiones de producto basadas en datos reales</li>
+          <li>Cultura de experimentación habilitada</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <h3>Documentación de Referencia</h3>
+  <div class="card">
+    <table>
+      <thead><tr><th>Documento</th><th>Descripción</th></tr></thead>
+      <tbody>
+        <tr><td>📄 POC-DOCUMENTATION.md</td><td>Documentación técnica completa de la PoC (arquitectura, componentes, escenarios, métricas)</td></tr>
+        <tr><td>📄 resumen-ejecutivo.md</td><td>Resumen ejecutivo con resultados, beneficios y plan de adopción</td></tr>
+        <tr><td>📄 ArgoRolloutvsFlagger.md</td><td>Análisis comparativo detallado entre Argo Rollouts y Flagger</td></tr>
+        <tr><td>📄 FFlagsvsRollout.md</td><td>Análisis de Feature Flags (Unleash) vs Argo Rollouts y estrategia de dos capas</td></tr>
+        <tr><td>📄 installation-guide.md</td><td>Guía paso a paso de instalación del controlador y stack de monitoreo</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</div><!-- /container -->
+
+<div class="footer">
+  <p>PoC Canary Deployment &amp; A/B Testing — Argo Rollouts + Istio + Argo CD</p>
+  <p>Platform Engineering Team · Estado: PoC Completada — Recomendada para Adopción</p>
+</div>
+
+<script>
+// Smooth scroll & active nav
+document.querySelectorAll('nav a').forEach(link => {
+  link.addEventListener('click', e => {
+    e.preventDefault();
+    const target = document.querySelector(link.getAttribute('href'));
+    if (target) target.scrollIntoView({ behavior: 'smooth' });
+    document.querySelectorAll('nav a').forEach(a => a.classList.remove('active'));
+    link.classList.add('active');
+  });
+});
+// Update active on scroll
+const sections = document.querySelectorAll('section[id]');
+const navLinks = document.querySelectorAll('nav a');
+window.addEventListener('scroll', () => {
+  let current = '';
+  sections.forEach(s => {
+    if (window.scrollY >= s.offsetTop - 80) current = s.getAttribute('id');
+  });
+  navLinks.forEach(a => {
+    a.classList.remove('active');
+    if (a.getAttribute('href') === '#' + current) a.classList.add('active');
+  });
+});
+</script>
+</body>
+</html>
