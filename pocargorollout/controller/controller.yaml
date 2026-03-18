@@ -66,10 +66,10 @@ spec:
               fieldPath: metadata.name
         args:
         - --leader-elect
-        - --leader-election-namespace=argo-rollouts
-        - --metrics-bind-address=0.0.0.0:8090
-        - --healthz-bind-address=0.0.0.0:8080
-        - --log-level=info
+        - --metricsport=8090
+        - --healthzPort=8080
+        - --loglevel=info
+        - --istio-api-version=v1beta1
         resources:
           limits:
             cpu: 500m

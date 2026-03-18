@@ -5,6 +5,17 @@
       "args": ["-y", "@jgraph/drawio-mcp"],
       "disabled": false,
       "autoApprove": []
+    },
+    "eks": {
+      "command": "/opt/homebrew/bin/uvx",
+      "args": ["awslabs.eks-mcp-server@latest"],
+      "env": {
+        "FASTMCP_LOG_LEVEL": "ERROR",
+        "UV_NATIVE_TLS": "true",
+        "AWS_REGION": "us-east-1"
+      },
+      "disabled": false,
+      "autoApprove": []
     }
   }
 }
