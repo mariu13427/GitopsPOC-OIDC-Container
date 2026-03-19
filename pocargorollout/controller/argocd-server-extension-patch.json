@@ -1,0 +1,35 @@
+[
+  {
+    "op": "add",
+    "path": "/spec/template/spec/volumes/-",
+    "value": {
+      "name": "rollout-extension",
+      "emptyDir": {}
+    }
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/initContainers",
+    "value": [
+      {
+        "name": "rollout-extension",
+        "image": "226633502530.dkr.ecr.us-east-1.amazonaws.com/argocd-rollout-extension:v0.3.6",
+        "command": ["cp", "/extension/extensions-Rollout.js", "/tmp/extensions/"],
+        "volumeMounts": [
+          {
+            "name": "rollout-extension",
+            "mountPath": "/tmp/extensions"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/containers/0/volumeMounts/-",
+    "value": {
+      "name": "rollout-extension",
+      "mountPath": "/tmp/extensions/ui/extension-Rollout.js"
+    }
+  }
+]
