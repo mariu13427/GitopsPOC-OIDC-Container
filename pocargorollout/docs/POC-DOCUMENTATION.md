@@ -16,6 +16,7 @@
 12. [Guía de Instalación](#guía-de-instalación)
 13. [Casos de Uso](#casos-de-uso)
 14. [Resultados y Conclusiones](#resultados-y-conclusiones)
+15. [Enfoques de Adopción: Rollout Standalone vs workloadRef](#enfoques-de-adopción-rollout-standalone-vs-workloadref)
 
 ---
 
@@ -3688,5 +3689,175 @@ kubectl argo rollouts set image canary-demo \
   canary-demo=226633502530.dkr.ecr.us-east-1.amazonaws.com/canary-demo:v2.0.0 \
   -n canary-demo
 ```
+
+---
+
+## Enfoques de Adopción: Rollout Standalone vs workloadRef
+
+### Contexto
+
+Argo Rollouts ofrece dos enfoques para gestionar despliegues progresivos. La elección entre uno y otro depende del estado actual de la aplicación y la estrategia de migración del equipo.
+
+### Enfoque 1: Rollout Standalone (Template Directo)
+
+El recurso Rollout reemplaza completamente al Deployment. El pod template se define directamente dentro del Rollout.
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: mi-aplicacion
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mi-aplicacion
+  template:                    # Pod template directo en el Rollout
+    metadata:
+      labels:
+        app: mi-aplicacion
+    spec:
+      containers:
+      - name: mi-aplicacion
+        image: repositorio/mi-aplicacion:v1.0.0
+        ports:
+        - containerPort: 8080
+  strategy:
+    canary:
+      steps:
+      - setWeight: 10
+      - pause: {duration: 30s}
+      - setWeight: 50
+      - pause: {duration: 30s}
+      trafficRouting:
+        istio:
+          virtualService:
+            name: mi-aplicacion-vsvc
+            routes:
+            - primary
+          destinationRule:
+            name: mi-aplicacion-dest-rule
+            canarySubsetName: canary
+            stableSubsetName: stable
+```
+
+**Características:**
+- Un solo recurso gestiona todo: estrategia + pod template
+- No existe Deployment en el cluster
+- El HPA apunta directamente al Rollout (`kind: Rollout`)
+- Es el enfoque usado en esta PoC
+
+### Enfoque 2: Rollout con workloadRef (Referencia a Deployment)
+
+El Rollout referencia un Deployment existente mediante `workloadRef`. El pod template permanece en el Deployment; el Rollout solo define la estrategia de despliegue.
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: mi-aplicacion
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mi-aplicacion
+  workloadRef:                    # Referencia al Deployment existente
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mi-aplicacion
+    scaleDown: onsuccess          # Escala el Deployment a 0 cuando el Rollout está healthy
+  strategy:
+    canary:
+      steps:
+      - setWeight: 20
+      - pause: {duration: 10s}
+      - setWeight: 40
+      - pause: {}                 # Pausa indefinida (requiere promote manual)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-aplicacion
+spec:
+  replicas: 1                     # Se desescalará a 0 cuando el Rollout tome control
+  selector:
+    matchLabels:
+      app: mi-aplicacion
+  template:
+    metadata:
+      labels:
+        app: mi-aplicacion
+    spec:
+      containers:
+      - name: mi-aplicacion
+        image: repositorio/mi-aplicacion:v1.0.0
+        ports:
+        - containerPort: 8080
+```
+
+**Características:**
+- Dos recursos coordinados: Rollout + Deployment
+- El Deployment sigue existiendo pero se escala a 0 réplicas cuando el Rollout está healthy
+- Los pipelines existentes siguen modificando el Deployment (cambio de imagen, env vars)
+- El Rollout detecta cambios en el Deployment y ejecuta la estrategia canary/blue-green
+- Ambos recursos deben estar en el mismo archivo YAML
+
+### Comparativa Detallada
+
+| Aspecto | Standalone (template) | workloadRef (Deployment) |
+|---------|----------------------|--------------------------|
+| Migración | Requiere reemplazar Deployment por Rollout | Mínima: agregar Rollout al lado del Deployment existente |
+| Pod template | Dentro del Rollout | Dentro del Deployment (el Rollout lo lee) |
+| Deployment en cluster | No existe | Existe con 0 réplicas (gestionado por Rollout) |
+| HPA | Apunta al Rollout (`kind: Rollout`) | Puede seguir apuntando al Deployment |
+| Rollback a Deployment nativo | Hay que recrear el Deployment | Solo eliminar el Rollout; el Deployment vuelve a escalar |
+| Complejidad | Menor (1 recurso) | Mayor (2 recursos coordinados) |
+| Pipelines CI/CD | Deben adaptarse para modificar el Rollout | Siguen modificando el Deployment sin cambios |
+| ArgoCD health check | Nativo (entiende Rollout) | Puede confundir (ve Deployment con 0 réplicas como Degraded) |
+| Visibilidad en ArgoCD | Clara: 1 recurso Rollout | Ambigua: Deployment con 0 réplicas + Rollout |
+
+### Riesgos del Enfoque workloadRef
+
+1. **Eliminación accidental del Rollout**: Si alguien elimina el recurso Rollout, el Deployment queda con 0 réplicas → downtime hasta que escale de vuelta
+2. **ArgoCD Degraded**: ArgoCD puede reportar el Deployment como "Degraded" al verlo con 0 réplicas si no está configurado para entender la relación con el Rollout
+3. **Doble fuente de verdad**: El pod template vive en el Deployment pero la estrategia en el Rollout, lo que puede generar confusión sobre qué recurso modificar
+4. **Conflictos de escalamiento**: Si el HPA apunta al Deployment (con 0 réplicas), puede generar comportamientos inesperados
+
+### Riesgos del Enfoque Standalone
+
+1. **Migración disruptiva**: Requiere eliminar el Deployment y crear el Rollout, lo que puede causar un breve período de indisponibilidad si no se coordina correctamente
+2. **Cambio en pipelines**: Los pipelines CI/CD que modifican Deployments deben adaptarse para modificar Rollouts
+3. **Sin fallback nativo**: No hay un Deployment al cual volver si se desinstala Argo Rollouts del cluster
+
+### Cuándo Usar Cada Enfoque
+
+| Escenario | Enfoque Recomendado | Razón |
+|-----------|-------------------|-------|
+| Aplicación nueva (greenfield) | Standalone | No hay Deployment existente, empezar limpio |
+| Migración gradual de app existente | workloadRef | Mínimo impacto, rollback fácil eliminando el Rollout |
+| Adopción masiva (1000+ apps) | Standalone con Helm chart | Templates reutilizables, un solo recurso por app |
+| Prueba piloto en producción | workloadRef | Permite revertir rápidamente si hay problemas |
+| Equipo con pipelines maduros | Standalone | Adaptar pipelines una vez, mantener simplicidad |
+| Equipo sin experiencia en Rollouts | workloadRef | Curva de aprendizaje menor, Deployment como safety net |
+
+### Recomendación para la Plataforma
+
+Para la adopción enterprise con 1000+ aplicaciones, se recomienda una estrategia en dos fases:
+
+1. **Fase de Migración** (apps existentes): Usar `workloadRef` como paso intermedio
+   - Agregar el Rollout al lado del Deployment existente
+   - Validar que la estrategia canary funciona correctamente
+   - Los pipelines existentes no requieren cambios inmediatos
+   - Si hay problemas, eliminar el Rollout y el Deployment vuelve a funcionar
+
+2. **Fase de Consolidación** (converger a standalone): Migrar a Rollout standalone
+   - Eliminar el Deployment y mover el pod template al Rollout
+   - Actualizar pipelines para modificar el Rollout directamente
+   - Actualizar HPA para apuntar al Rollout
+   - Un solo recurso por aplicación, menor complejidad operacional
+
+3. **Aplicaciones nuevas**: Siempre usar Rollout standalone desde el inicio
+   - Helm charts con Rollout como recurso principal
+   - Templates Backstage generan Rollout, no Deployment
 
 ---
