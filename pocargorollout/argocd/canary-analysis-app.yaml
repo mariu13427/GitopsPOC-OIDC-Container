@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: canary-analysis
+  namespace: argocd
+  labels:
+    app: canary-analysis
+    type: rollout-poc
+  finalizers:
+  - resources-finalizer.argocd.argoproj.io
+spec:
+  project: dev
+  source:
+    repoURL: https://github.com/bcocbo/demo-apps.git
+    targetRevision: main
+    path: canary-analysis-app
+    directory:
+      recurse: true
+      include: '{k8s/*.yaml,istio/*.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: canary-analysis
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+    - CreateNamespace=false
+    - PrunePropagationPolicy=foreground
+    - PruneLast=true
